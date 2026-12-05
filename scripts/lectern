@@ -1,0 +1,89 @@
+#!/bin/bash
+# lectern: command-line launcher for Lectern.app.
+#
+#   lectern deck.pdf [--windowed] [--page N]
+#   lectern --help | --version
+#
+# The deck is resolved to an absolute path and the app is started with `open -n -a <app> --args ...`, so
+# it is detached from the terminal and the shell returns at once. `open --args` only delivers arguments to
+# an instance that is not running yet, hence `-n`: every call starts a fresh instance (one presentation per
+# instance). Without a PDF the app starts and shows its Open dialog.
+#
+# App lookup order: $LECTERN_APP, ~/Applications/Lectern.app, /Applications/Lectern.app, and the repo
+# build (build/Lectern.app next to this script's directory).
+set -euo pipefail
+
+find_app() {
+    local script_dir candidate
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+    for candidate in \
+        "${LECTERN_APP:-}" \
+        "$HOME/Applications/Lectern.app" \
+        "/Applications/Lectern.app" \
+        "$script_dir/../build/Lectern.app"; do
+        if [[ -n "$candidate" && -x "$candidate/Contents/MacOS/Lectern" ]]; then
+            (cd "$candidate" && pwd -P)
+            return 0
+        fi
+    done
+    return 1
+}
+
+if ! APP="$(find_app)"; then
+    echo "lectern: Lectern.app not found (looked in ~/Applications, /Applications and the repo build/); run 'make install'" >&2
+    exit 1
+fi
+BIN="$APP/Contents/MacOS/Lectern"
+
+pdf=""
+passthrough=()
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --help | -h | --version)
+            # Run the binary directly: it prints and exits without touching AppKit.
+            exec "$BIN" "$1"
+            ;;
+        --windowed)
+            passthrough+=("--windowed")
+            ;;
+        --page)
+            if [[ $# -lt 2 ]]; then
+                echo "lectern: --page needs a value" >&2
+                exit 2
+            fi
+            passthrough+=("--page" "$2")
+            shift
+            ;;
+        --page=*)
+            passthrough+=("$1")
+            ;;
+        -*)
+            echo "lectern: unknown option '$1' (try --help)" >&2
+            exit 2
+            ;;
+        *)
+            if [[ -n "$pdf" ]]; then
+                echo "lectern: unexpected argument '$1'" >&2
+                exit 2
+            fi
+            pdf="$1"
+            ;;
+    esac
+    shift
+done
+
+args=()
+if [[ -n "$pdf" ]]; then
+    if [[ ! -f "$pdf" ]]; then
+        echo "lectern: no such file: $pdf" >&2
+        exit 1
+    fi
+    abs="$(cd "$(dirname "$pdf")" && pwd -P)/$(basename "$pdf")"
+    args+=("$abs")
+fi
+args+=(${passthrough[@]+"${passthrough[@]}"})
+
+if [[ ${#args[@]} -gt 0 ]]; then
+    exec open -n -a "$APP" --args "${args[@]}"
+fi
+exec open -n -a "$APP"

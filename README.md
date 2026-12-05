@@ -1,0 +1,197 @@
+# Lectern
+
+Lectern is a small native macOS PDF presenter, a replacement for pdfpc. It shows the slides to the audience in one window (full screen on a projector or external display) and a presenter console in another: current slide, next slide, speaker notes, slide counter, timer and clock. It is written in Swift with AppKit, PDFKit and AVKit, has no third-party dependencies, and is built with SwiftPM.
+
+It is aimed at decks produced by Typst and Touying (pdfpc sidecar notes, overlays, local video links) but works with any PDF.
+
+## Requirements
+
+- macOS 14 or later
+- Swift 6 toolchain (Xcode or Command Line Tools; the package uses Swift language mode 6)
+
+## Build and install
+
+```sh
+make app        # swift build -c release, then assemble and ad-hoc sign build/Lectern.app
+make install    # copy the app to ~/Applications and the `lectern` command to ~/.local/bin
+make test       # swift test (Swift Testing, runs headless)
+make fixtures   # regenerate TestFixtures/ (needs typst and ffmpeg; generated files are committed)
+make icon       # regenerate Resources/AppIcon.icns (macOS tools only; the .icns is committed)
+make clean      # move build/ and .build/ aside into $TMPDIR/lectern-removed-YYYYMMDD
+```
+
+`make install` moves an existing `~/Applications/Lectern.app` to `$TMPDIR/lectern-removed-YYYYMMDD/` before copying the new one. The `lectern` command is only installed when `~/.local/bin` exists; otherwise `make install` tells you how to create it and add it to your `PATH`.
+
+## Running
+
+```sh
+open -a Lectern deck.pdf                 # Launch Services; no options
+lectern deck.pdf                         # CLI shim, supports options
+lectern deck.pdf --windowed --page 12
+~/Applications/Lectern.app/Contents/MacOS/Lectern deck.pdf --windowed   # the binary itself (stays attached to the terminal)
+```
+
+You can also use File > Open (Cmd+O), or drag a PDF onto the Dock icon. With no argument Lectern shows an Open dialog.
+
+Options (the same for the shim and the binary):
+
+| Option | Meaning |
+|---|---|
+| `--windowed` | Keep both windows as normal windows even when a second display is attached |
+| `--page N` | Start at page N (1-based; out-of-range values are clamped with a log warning) |
+| `--help` | Show usage |
+| `--version` | Show the version |
+
+### The `lectern` shim
+
+`scripts/lectern` resolves the PDF to an absolute path and starts the app with `open -n -a <Lectern.app> --args <pdf> [options]`, so the shell returns immediately. `open --args` only passes arguments to an instance that is not already running, which is why the shim always uses `-n` (a new instance per call). Consequences: each `lectern deck.pdf` call starts its own presentation, and `open -a Lectern deck.pdf` on its own cannot pass `--windowed` or `--page`. `--help` and `--version` run the binary directly and print to the terminal.
+
+The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applications/Lectern.app`, and finally `build/Lectern.app` in the repository (the last one only works when running the shim from the repo checkout, not from a copy in `~/.local/bin`).
+
+## Windows and screens
+
+- **Two or more displays** (and no `--windowed`): the audience window is borderless and full screen on the non-main display, and the presenter console opens on the main display.
+- **One display, or `--windowed`**: two normal windows (audience and presenter). The audience window can be resized freely; the slide is scaled to fit and letterboxed in black.
+- `s` swaps the two displays (with one display it swaps the window positions).
+- `f` toggles the audience window between full screen and windowed.
+- Keys work whichever of the two windows is in front. The cursor is hidden over a full-screen audience window.
+
+## Keys
+
+| Key | Action |
+|---|---|
+| Right, Down, Space, Page Down | Next page |
+| Left, Up, Page Up | Previous page |
+| Shift+Right, Shift+Down | Next logical slide (skips the remaining overlay pages) |
+| Shift+Left, Shift+Up | Start of the previous logical slide |
+| Home / End | First / last page |
+| `g`, digits, Return | Go to a page. The number is matched against page labels first, then against page numbers; if a label occurs several times, repeating the jump cycles through the occurrences. Backspace deletes a digit, Esc cancels. A navigation key (arrows, Space, Page Up/Down, Home, End) cancels the entry and navigates. Any other key cancels it. An unknown target beeps. |
+| `s` | Swap the audience and presenter displays |
+| `b` or `.` | Black out the audience window (press again to restore) |
+| `f` | Audience window full screen on/off |
+| `p` | Start / pause the timer |
+| Cmd+R | Reset the timer |
+| `+` / `-` | Larger / smaller notes text (8 to 48 pt, step 2) |
+| `v` | Start / stop the video on the current page |
+| `q`, Esc | Quit. Asks for confirmation while presenting (audience full screen, or timer running); otherwise quits at once. Cmd+Q behaves the same. |
+
+Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus.
+
+Navigation is by physical page: every PDF page, including overlay (build) pages, is shown to the audience. Pages marked `hidden` in the pdfpc file are skipped by next/previous, Home/End and go-to. The next-slide preview shows the next visible page.
+
+## Presenter console
+
+Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer.
+
+## Notes and page metadata
+
+Notes are plain text: Markdown is not rendered (it shows raw), whatever `disableMarkdown` says. Per page, the first available source wins:
+
+1. the `note` of that page in the pdfpc sidecar;
+2. the text of PDF text annotations (sticky notes, and popup parents) on that page, from top to bottom;
+3. for an overlay page, the note of the nearest earlier page of the same logical slide;
+4. otherwise empty (no crash, empty notes pane).
+
+### pdfpc sidecar
+
+Lectern reads `<deck>.pdfpc` next to `<deck>.pdf` (JSON, `pdfpcFormat` 2). Parsing is tolerant: unknown keys are ignored, missing keys take defaults, malformed entries are skipped, and an unreadable or invalid file is logged and ignored. Used per page: `idx`, `label`, `overlay`, `forcedOverlay`, `hidden`, `note`. Used at top level: `duration` (minutes, shown as the timer target), `noteFontSize` (initial notes size). `endTime`, `lastMinutes` and `savedSlide` are parsed but not acted on.
+
+```json
+{"pdfpcFormat":2,"disableMarkdown":false,"pages":[
+  {"idx":0,"label":"1","overlay":0,"forcedOverlay":false,"hidden":false},
+  {"idx":1,"label":"2","overlay":0,"forcedOverlay":false,"hidden":false,"note":"First paragraph.\n\nSecond paragraph."},
+  {"idx":2,"label":"2","overlay":1,"forcedOverlay":false,"hidden":false}
+]}
+```
+
+With Touying, the deck embeds pdfpc metadata (page labels, overlays, notes, and an optional `pdfpc.config`) that `typst query` exports as the sidecar. A sketch (check the Touying documentation for the exact syntax of your version):
+
+```typst
+// In the deck: optional talk settings, and notes per slide
+#pdfpc.config(duration-minutes: 30, note-font-size: 14)
+
+#speaker-note[
+  What to say on this slide.
+]
+```
+
+```sh
+typst compile deck.typ deck.pdf
+typst query --root . deck.typ "<pdfpc-file>" --field value --one > deck.pdfpc
+```
+
+Lectern only needs the resulting `deck.pdfpc` next to the PDF; it does not call typst.
+
+### Page labels and overlays
+
+Label precedence: pdfpc `label` (non-empty), then the PDF's own page label, then the page number. Labels may repeat, which is how Touying numbers the sub-pages of a slide.
+
+Overlays: a page with pdfpc `overlay > 0` belongs to the logical slide that started at the preceding page with `overlay == 0`. When there is no overlay information, consecutive pages that carry the same label are treated as overlays of one logical slide. Logical slides matter for Shift+arrows and for note inheritance; plain next/previous always step one visible page.
+
+## Video
+
+Lectern plays videos that the PDF links to. In Typst:
+
+```typst
+#link("assets/demo.mp4")[Play demo]
+```
+
+Accepted link targets, all resolved relative to the PDF's directory unless absolute:
+
+- a relative path: `assets/demo.mp4`, `./assets/demo.mp4`, `../clips/x.mov`
+- a relative `file:` URL: `file:assets/demo.mp4`
+- an absolute path or URL: `/Users/me/talk/demo.mp4`, `file:///Users/me/talk/demo.mp4`
+- percent-encoded paths and spaces; upper-case extensions; a trailing `#fragment` or `?query` is ignored
+
+Supported containers: `mp4`, `m4v`, `mov` (whatever AVFoundation can decode). `webm` and `mkv` are recognised but not playable. `http(s)` and other non-file links are ignored.
+
+Playback: click the link area in either window, or press `v` on the page. The video plays inline at the link's rectangle in both the audience and the presenter window, in sync (one player, two display layers). Sound comes out once, from the audience side; the presenter view is silent. `v` again stops it, and changing page stops it too. A link whose file does not exist is shown with a "missing" badge and does nothing when activated.
+
+## Testing and QA harness
+
+```sh
+make test       # unit tests of LecternCore (Swift Testing)
+make fixtures   # rebuild TestFixtures/ with typst and ffmpeg
+```
+
+Tests cover launch options, key mapping, navigation and overlays, screen planning, geometry, pdfpc parsing, labels, notes, video link resolution and the PDF scanners. `TestFixtures/` holds a generated 8-page deck (`deck.pdf`, `deck.pdfpc`, `assets/demo.mp4`), an annotation-notes PDF and a link-forms PDF.
+
+The app has hidden automation flags for scripted checks (not listed in `--help`):
+
+| Flag | Meaning |
+|---|---|
+| `--qa-script "<steps>"` | Comma-separated steps run after the first render |
+| `--qa-out DIR` | Output directory for screenshots and state files (default `$TMPDIR/lectern-qa`) |
+| `--qa-quit` | Quit when the script ends (the `quit` step implies it) |
+
+Steps:
+
+| Step | Effect |
+|---|---|
+| `next` `prev` `first` `last` | Navigation, through the real key path |
+| `key:<name>` or a bare name | Inject a key through the same mapper as real keys: a character (`b`, `+`, `7`), or `enter`, `esc`, `backspace`, `right`, `left`, `up`, `down`, `space`, `pgup`, `pgdn`, `home`, `end`, with optional `shift+`, `cmd+`, `ctrl+`, `opt+` prefixes (e.g. `key:shift+right`) |
+| `page:N` | Go to page N (1-based) |
+| `nextlogical`, `prevlogical` | Logical-slide navigation |
+| `wait:<ms>` | Pause |
+| `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file |
+| `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `focus:audience`, `focus:presenter` | Make that window key |
+| `click:video` | Click the centre of the current page's video link |
+| `quit` | Finish and quit |
+
+Example:
+
+```sh
+build/Lectern.app/Contents/MacOS/Lectern TestFixtures/deck.pdf --windowed \
+  --qa-script "shot:a,next,next,b,shot:b,quit" --qa-out /tmp/lectern-qa
+```
+
+At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>`, so `screencapture -l <n> out.png` can capture a window (this is the way to see video pixels, which `shot` does not capture). No screen-recording permission is needed for `shot`.
+
+## Known limitations
+
+- No Markdown rendering in notes; no drawing or pointer tools.
+- Only one presentation per app instance; opening a second PDF in a running instance replaces the first.
+- Links other than local video files (web links, page jumps) are not followed.
+- Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers are checked manually; automated QA runs windowed on a single screen.
+- The app is ad-hoc signed, not notarised: build and install it locally.

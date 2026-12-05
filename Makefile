@@ -2,7 +2,9 @@ STAMP := $(shell date +%Y%m%d)
 REMOVED := $(or $(TMPDIR),/tmp)/lectern-removed-$(STAMP)
 INSTALL_DIR := $(HOME)/Applications
 
-.PHONY: build app install test fixtures clean
+BIN_DIR := $(HOME)/.local/bin
+
+.PHONY: build app icon install test fixtures clean
 
 build:
 	swift build -c release
@@ -17,6 +19,17 @@ install: app
 	fi
 	ditto build/Lectern.app "$(INSTALL_DIR)/Lectern.app"
 	@echo "installed $(INSTALL_DIR)/Lectern.app"
+	@if [ -d "$(BIN_DIR)" ]; then \
+		install -m 755 scripts/lectern "$(BIN_DIR)/lectern"; \
+		echo "installed $(BIN_DIR)/lectern"; \
+	else \
+		echo "$(BIN_DIR) does not exist, so the 'lectern' command was not installed."; \
+		echo "To get it: mkdir -p $(BIN_DIR), add it to PATH (e.g. export PATH=\"$(BIN_DIR):\$$PATH\" in ~/.zshrc), then run 'make install' again."; \
+	fi
+
+# Regenerate Resources/AppIcon.icns (committed) from scripts/make-icon.swift.
+icon:
+	scripts/make-icon.sh
 
 test:
 	swift test
