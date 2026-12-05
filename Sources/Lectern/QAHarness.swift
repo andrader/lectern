@@ -13,6 +13,8 @@ final class QAHarness {
     private let outDir: URL
     private let quitWhenDone: Bool
     private let quit: () -> Void
+    private let pendingAlert: () -> NSAlert?
+    private let answerAlert: (Bool) -> Bool
     private var shotCounter = 0
 
     init(
@@ -20,8 +22,12 @@ final class QAHarness {
         steps: [QAStep],
         outDir: URL?,
         quitWhenDone: Bool,
+        pendingAlert: @escaping () -> NSAlert?,
+        answerAlert: @escaping (Bool) -> Bool,
         quit: @escaping () -> Void
     ) {
+        self.pendingAlert = pendingAlert
+        self.answerAlert = answerAlert
         self.controller = controller
         self.steps = steps
         self.outDir = outDir ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lectern-qa", isDirectory: true)
@@ -31,6 +37,7 @@ final class QAHarness {
 
     func run() async {
         try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        controller.videoController?.qaCaptureEnabled = true
         qaPrint("windows audience=\(controller.audience.window.windowNumber) presenter=\(controller.presenter.window.windowNumber)")
         await controller.settleRendering()
         qaPrint("ready out=\(outDir.path)")
@@ -51,7 +58,7 @@ final class QAHarness {
                 shotCounter += 1
                 let label = name ?? "shot\(shotCounter)"
                 await controller.settleRendering()
-                writeShot(label)
+                await writeShot(label)
                 writeState(label)
             case .state(let name):
                 shotCounter += 1
@@ -63,6 +70,16 @@ final class QAHarness {
                 }
             case .clickVideo:
                 clickVideo()
+            case .alert(let confirm):
+                let answered = answerAlert(confirm)
+                qaPrint("alert:\(confirm ? "confirm" : "cancel") \(answered ? "answered" : "none pending")")
+                // Let the sheet end (and a cancelled quit settle) before the next step.
+                try? await Task.sleep(for: .milliseconds(200))
+            case .resize(let target, let width, let height):
+                let window = target == .audience ? controller.audience.window : controller.presenter.window
+                window.setContentSize(NSSize(width: width, height: height))
+                window.contentView?.layoutSubtreeIfNeeded()
+                qaPrint("resized \(target.rawValue) content=\(window.contentLayoutRect.size)")
             case .nextLogical:
                 controller.perform(.nextLogical)
             case .prevLogical:
@@ -92,12 +109,17 @@ final class QAHarness {
 
     // MARK: - Output
 
-    private func writeShot(_ name: String) {
-        writePNG(window: controller.audience.window, to: outDir.appendingPathComponent("\(name)-audience.png"))
-        writePNG(window: controller.presenter.window, to: outDir.appendingPathComponent("\(name)-presenter.png"))
+    private func writeShot(_ name: String) async {
+        let frame = await controller.videoController?.qaVideoFrame()
+        writePNG(window: controller.audience.window, slide: controller.audience.slideView, videoFrame: frame,
+                 to: outDir.appendingPathComponent("\(name)-audience.png"))
+        writePNG(window: controller.presenter.window, slide: controller.presenter.currentView, videoFrame: frame,
+                 to: outDir.appendingPathComponent("\(name)-presenter.png"))
     }
 
-    private func writePNG(window: NSWindow, to url: URL) {
+    /// `cacheDisplay` does not capture `AVPlayerLayer`, so the current video frame is composited at the video
+    /// layer's frame (QA only; shows what the player layer displays on screen).
+    private func writePNG(window: NSWindow, slide: SlideView, videoFrame: CGImage?, to url: URL) {
         guard let content = window.contentView else { return }
         content.layoutSubtreeIfNeeded()
         guard let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else {
@@ -105,6 +127,19 @@ final class QAHarness {
             return
         }
         content.cacheDisplay(in: content.bounds, to: rep)
+        if let videoFrame, let local = controller.videoController?.qaVideoRect(in: slide),
+            let context = NSGraphicsContext(bitmapImageRep: rep)
+        {
+            let inContent = content.convert(local, from: slide)
+            let target = Geometry.fitRect(
+                content: CGSize(width: videoFrame.width, height: videoFrame.height), in: inContent)
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = context
+            NSImage(cgImage: videoFrame, size: target.size).draw(
+                in: target, from: .zero, operation: .sourceOver,
+                fraction: slide.dimmed ? CGFloat(SlideView.dimmedOpacity) : 1)
+            NSGraphicsContext.restoreGraphicsState()
+        }
         guard let data = rep.representation(using: .png, properties: [:]) else { return }
         do {
             try data.write(to: url)
@@ -140,6 +175,9 @@ final class QAHarness {
         state["clock"] = presenter.clockText
         state["timerText"] = presenter.timerText
         state["audienceBlackedOut"] = audience.slideView.blackedOut
+        let alert = pendingAlert()
+        state["alertShown"] = alert != nil
+        state["alertTitle"] = alert?.messageText ?? NSNull()
         let url = outDir.appendingPathComponent("\(name).json")
         do {
             let data = try JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])

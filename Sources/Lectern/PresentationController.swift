@@ -15,6 +15,14 @@ protocol VideoControlling: AnyObject {
     func stop()
     func handleClick(pageIndex: Int, pointInPage: CGPoint) -> Bool
     var qaState: [String: Any] { get }
+
+    /// QA only: when set before playback starts, the controller keeps a way to read the current video frame
+    /// (`cacheDisplay` and `screencapture` cannot see `AVPlayerLayer` pixels).
+    var qaCaptureEnabled: Bool { get set }
+    /// QA only: the frame currently shown by the video layers, nil when no video is active.
+    func qaVideoFrame() async -> CGImage?
+    /// QA only: the video layer's frame in `view` coordinates (bottom-left origin), nil when it is not shown there.
+    func qaVideoRect(in view: SlideView) -> CGRect?
 }
 
 struct PresentationChange: OptionSet, Sendable {
@@ -87,7 +95,10 @@ final class PresentationController {
         var nav = Navigator(map: deck.overlayMap)
         if let startPage {
             if startPage < 1 || startPage > deck.pageCount {
-                Log.app.warning("--page \(startPage) is outside 1...\(deck.pageCount); clamping")
+                let clamped = min(max(startPage, 1), deck.pageCount)
+                let message = "--page \(startPage) is outside 1...\(deck.pageCount); starting at page \(clamped)"
+                Log.app.warning("\(message)")
+                printStderr("lectern: warning: \(message)")
             }
             nav.go(to: startPage - 1)
         }
@@ -234,7 +245,10 @@ final class PresentationController {
         case .notesLarger: changeNotesFont(by: Self.notesFontStep)
         case .notesSmaller: changeNotesFont(by: -Self.notesFontStep)
         case .toggleVideo: videoController?.toggle()
-        case .quit: NSApp.terminate(nil)
+        case .quit:
+            // Deferred: `terminate` may run a nested loop (confirmation) and must not block the caller,
+            // e.g. the QA harness that has to answer the confirmation.
+            DispatchQueue.main.async { NSApp.terminate(nil) }
         case .none: break
         }
     }
@@ -332,6 +346,8 @@ final class PresentationController {
         ]
         result["preview"] = s.preview.map { $0 as Any } ?? NSNull()
         result["lastSwitchMs"] = lastSwitchMs.map { $0 as Any } ?? NSNull()
+        result["presenterDimmed"] = presenter?.currentView.dimmed ?? false
+        result["presenterSlideVisible"] = !(presenter?.currentView.blackedOut ?? true)
         result["audienceShowsExactImage"] = audience?.slideView.showsExactImage ?? false
         result["presenterShowsExactImage"] = presenter?.currentView.showsExactImage ?? false
         return result

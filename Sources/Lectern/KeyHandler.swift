@@ -34,6 +34,12 @@ final class KeyHandler {
             option: flags.contains(.option),
             control: flags.contains(.control)
         )
-        return controller.handleKey(input, isRepeat: event.isARepeat, hardware: true)
+        controller.audience.hideCursorIfFullscreen()
+        if controller.handleKey(input, isRepeat: event.isARepeat, hardware: true) { return true }
+        // Swallow stray plain keys so the responder chain does not beep during a talk, unless a text view
+        // that can be edited has focus. Command/Control/Option combinations stay with the menus.
+        if input.command || input.control || input.option { return false }
+        if let text = window.firstResponder as? NSTextView, text.isEditable { return false }
+        return true
     }
 }

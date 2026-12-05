@@ -31,14 +31,16 @@ lectern deck.pdf --windowed --page 12
 ~/Applications/Lectern.app/Contents/MacOS/Lectern deck.pdf --windowed   # the binary itself (stays attached to the terminal)
 ```
 
-You can also use File > Open (Cmd+O), or drag a PDF onto the Dock icon. With no argument Lectern shows an Open dialog.
+You can also use File > Open (Cmd+O), or drag a PDF onto the Dock icon. With no argument Lectern shows an Open dialog. If the path given on the command line cannot be opened, Lectern prints `lectern: cannot open <path>: <reason>` to stderr and exits with status 1 (no dialog). A document that fails to open from the Open dialog or Finder shows an alert and then asks for another document.
+
+Opening a second document while presenting (audience full screen or timer running) asks "Replace the running presentation?" first; `--windowed` stays in effect for the replacement.
 
 Options (the same for the shim and the binary):
 
 | Option | Meaning |
 |---|---|
 | `--windowed` | Keep both windows as normal windows even when a second display is attached |
-| `--page N` | Start at page N (1-based; out-of-range values are clamped with a log warning) |
+| `--page N` | Start at page N (1-based; an out-of-range value prints a warning to stderr and is clamped to the first or last page) |
 | `--help` | Show usage |
 | `--version` | Show the version |
 
@@ -52,9 +54,11 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 
 - **Two or more displays** (and no `--windowed`): the audience window is borderless and full screen on the non-main display, and the presenter console opens on the main display.
 - **One display, or `--windowed`**: two normal windows (audience and presenter). The audience window can be resized freely; the slide is scaled to fit and letterboxed in black.
-- `s` swaps the two displays (with one display it swaps the window positions).
-- `f` toggles the audience window between full screen and windowed.
-- Keys work whichever of the two windows is in front. The cursor is hidden over a full-screen audience window.
+- `s` swaps the two displays (with one display it swaps the window positions and keeps each window's size, so pressing it twice restores both). A swap also clears a previous `f` choice, so the planner's full-screen decision applies again.
+- `f` toggles the audience window between full screen and windowed. Leaving full screen restores the window's earlier frame; entering it again uses the audience display (not the presenter's).
+- Keys work whichever of the two windows is in front. The cursor is hidden until the mouse moves when the audience window goes full screen and on every key press while it is full screen.
+- Closing either window (the red button, File > Close, Cmd+W) is a quit request: it asks for confirmation while presenting, otherwise quits. The app never keeps running with one window.
+- The Open panel and the confirmation alerts appear above a full-screen audience window.
 
 ## Keys
 
@@ -67,7 +71,7 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 | Home / End | First / last page |
 | `g`, digits, Return | Go to a page. The number is matched against page labels first, then against page numbers; if a label occurs several times, repeating the jump cycles through the occurrences. Backspace deletes a digit, Esc cancels. A navigation key (arrows, Space, Page Up/Down, Home, End) cancels the entry and navigates. Any other key cancels it. An unknown target beeps. |
 | `s` | Swap the audience and presenter displays |
-| `b` or `.` | Black out the audience window (press again to restore) |
+| `b` or `.` | Black out the audience window (press again to restore). The presenter console keeps showing the slide, dimmed, with a BLACKED OUT badge. |
 | `f` | Audience window full screen on/off |
 | `p` | Start / pause the timer |
 | Cmd+R | Reset the timer |
@@ -75,13 +79,13 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 | `v` | Start / stop the video on the current page |
 | `q`, Esc | Quit. Asks for confirmation while presenting (audience full screen, or timer running); otherwise quits at once. Cmd+Q behaves the same. |
 
-Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus.
+Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus (Edit > Copy and Select All work on the notes text; click the notes first). Other keys without a function are swallowed, so there is no error beep during a talk.
 
 Navigation is by physical page: every PDF page, including overlay (build) pages, is shown to the audience. Pages marked `hidden` in the pdfpc file are skipped by next/previous, Home/End and go-to. The next-slide preview shows the next visible page.
 
 ## Presenter console
 
-Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer.
+Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer. The layout adapts from the minimum window size (900x560) up to 4K, and to 4:3, 16:9 or portrait decks: the current slide is centred, the next slide is capped at 45% of the column height, and the notes keep a minimum height. Pages with a `/Rotate` entry are displayed rotated, and video link rectangles follow the rotation.
 
 ## Notes and page metadata
 
@@ -145,7 +149,7 @@ Accepted link targets, all resolved relative to the PDF's directory unless absol
 
 Supported containers: `mp4`, `m4v`, `mov` (whatever AVFoundation can decode). `webm` and `mkv` are recognised but not playable. `http(s)` and other non-file links are ignored.
 
-Playback: click the link area in either window, or press `v` on the page. The video plays inline at the link's rectangle in both the audience and the presenter window, in sync (one player, two display layers). Sound comes out once, from the audience side; the presenter view is silent. `v` again stops it, and changing page stops it too. A link whose file does not exist is shown with a "missing" badge and does nothing when activated.
+Playback: click the link area in either window, or press `v` on the page. The video plays inline at the link's rectangle in both the audience and the presenter window, in sync (one player, two display layers). Sound comes out once, from the audience side; the presenter view is silent. `v` again stops it, and changing page stops it too. A link whose file does not exist gets a small "missing" badge at the top-left corner of its rectangle in the presenter window and does nothing when activated.
 
 ## Testing and QA harness
 
@@ -173,7 +177,9 @@ Steps:
 | `page:N` | Go to page N (1-based) |
 | `nextlogical`, `prevlogical` | Logical-slide navigation |
 | `wait:<ms>` | Pause |
-| `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file |
+| `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
+| `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
+| `alert:confirm`, `alert:cancel` | Answer the quit confirmation. In QA runs it is a sheet on the presenter window (instead of a blocking modal) and the state file records `alertShown` |
 | `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
 | `focus:audience`, `focus:presenter` | Make that window key |
 | `click:video` | Click the centre of the current page's video link |
@@ -186,12 +192,12 @@ build/Lectern.app/Contents/MacOS/Lectern TestFixtures/deck.pdf --windowed \
   --qa-script "shot:a,next,next,b,shot:b,quit" --qa-out /tmp/lectern-qa
 ```
 
-At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>`, so `screencapture -l <n> out.png` can capture a window (this is the way to see video pixels, which `shot` does not capture). No screen-recording permission is needed for `shot`.
+At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>` (window numbers, usable with `screencapture -l <n>` where screen recording is allowed). No screen-recording permission is needed for `shot`.
 
 ## Known limitations
 
 - No Markdown rendering in notes; no drawing or pointer tools.
-- Only one presentation per app instance; opening a second PDF in a running instance replaces the first.
+- Only one presentation per app instance; opening a second PDF in a running instance replaces the first (after a confirmation while presenting).
 - Links other than local video files (web links, page jumps) are not followed.
 - Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers are checked manually; automated QA runs windowed on a single screen.
 - The app is ad-hoc signed, not notarised: build and install it locally.

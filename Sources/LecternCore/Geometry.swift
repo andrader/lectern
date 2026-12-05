@@ -1,7 +1,78 @@
 import CoreGraphics
 import Foundation
 
+/// A page's crop box in absolute (unrotated) PDF space plus its `/Rotate` value (clockwise degrees).
+/// Link and annotation rects live in the unrotated space; the page is displayed rotated.
+public struct PageGeometry: Equatable, Sendable {
+    public var cropBox: CGRect
+    /// Normalised to 0, 90, 180 or 270.
+    public var rotation: Int
+
+    public init(cropBox: CGRect, rotation: Int = 0) {
+        self.cropBox = cropBox
+        let quarter = ((rotation / 90) % 4 + 4) % 4
+        self.rotation = quarter * 90
+    }
+
+    /// Size of the page as displayed (width and height swapped for 90/270).
+    public var displaySize: CGSize {
+        rotation % 180 == 0 ? cropBox.size : CGSize(width: cropBox.height, height: cropBox.width)
+    }
+
+    public var isValid: Bool { cropBox.width > 0 && cropBox.height > 0 }
+}
+
 public enum Geometry {
+    /// Maps a point in absolute unrotated page space to unit coordinates (0...1, bottom-left origin) of the
+    /// displayed (rotated) page.
+    static func displayUnit(forPagePoint p: CGPoint, geometry g: PageGeometry) -> CGPoint {
+        let nx = (p.x - g.cropBox.minX) / g.cropBox.width
+        let ny = (p.y - g.cropBox.minY) / g.cropBox.height
+        switch g.rotation {
+        case 90: return CGPoint(x: ny, y: 1 - nx)
+        case 180: return CGPoint(x: 1 - nx, y: 1 - ny)
+        case 270: return CGPoint(x: 1 - ny, y: nx)
+        default: return CGPoint(x: nx, y: ny)
+        }
+    }
+
+    /// Inverse of `displayUnit(forPagePoint:geometry:)`.
+    static func pagePoint(forDisplayUnit q: CGPoint, geometry g: PageGeometry) -> CGPoint {
+        let nx: CGFloat
+        let ny: CGFloat
+        switch g.rotation {
+        case 90: (nx, ny) = (1 - q.y, q.x)
+        case 180: (nx, ny) = (1 - q.x, 1 - q.y)
+        case 270: (nx, ny) = (q.y, 1 - q.x)
+        default: (nx, ny) = (q.x, q.y)
+        }
+        return CGPoint(x: g.cropBox.minX + nx * g.cropBox.width, y: g.cropBox.minY + ny * g.cropBox.height)
+    }
+
+    /// Rotation-aware `rectOnView`: `pageRect` is in absolute unrotated page space, the result is where it
+    /// appears in a view that shows the rotated page letterboxed in `viewFit` (bottom-left origin).
+    public static func rectOnView(pageRect: CGRect, geometry: PageGeometry, viewFit: CGRect) -> CGRect {
+        guard geometry.isValid else { return .zero }
+        let a = displayUnit(forPagePoint: CGPoint(x: pageRect.minX, y: pageRect.minY), geometry: geometry)
+        let b = displayUnit(forPagePoint: CGPoint(x: pageRect.maxX, y: pageRect.maxY), geometry: geometry)
+        let minU = min(a.x, b.x), maxU = max(a.x, b.x)
+        let minV = min(a.y, b.y), maxV = max(a.y, b.y)
+        return CGRect(
+            x: viewFit.minX + minU * viewFit.width,
+            y: viewFit.minY + minV * viewFit.height,
+            width: (maxU - minU) * viewFit.width,
+            height: (maxV - minV) * viewFit.height
+        )
+    }
+
+    /// Rotation-aware inverse of `rectOnView` for a point: view point to absolute unrotated page space, nil
+    /// outside `viewFit` or for degenerate geometry.
+    public static func pagePoint(forViewPoint point: CGPoint, geometry: PageGeometry, viewFit: CGRect) -> CGPoint? {
+        guard geometry.isValid, viewFit.width > 0, viewFit.height > 0, viewFit.contains(point) else { return nil }
+        let unit = CGPoint(x: (point.x - viewFit.minX) / viewFit.width, y: (point.y - viewFit.minY) / viewFit.height)
+        return pagePoint(forDisplayUnit: unit, geometry: geometry)
+    }
+
     /// Aspect-fit `content` into `bounds`, centred (letterbox / pillarbox). Returns `.zero` for a
     /// degenerate content size or empty bounds.
     public static func fitRect(content: CGSize, in bounds: CGRect) -> CGRect {

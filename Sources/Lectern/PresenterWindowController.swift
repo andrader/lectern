@@ -3,7 +3,7 @@ import LecternCore
 
 /// The speaker's window: current slide, next slide, notes, timer, clock, counter and indicators.
 @MainActor
-final class PresenterWindowController: PresentationObserver {
+final class PresenterWindowController: NSObject, PresentationObserver, NSWindowDelegate {
     static let defaultSize = NSSize(width: 1280, height: 800)
 
     let window: NSWindow
@@ -36,7 +36,7 @@ final class PresenterWindowController: PresentationObserver {
         currentView = SlideView(cache: controller.cache)
         nextView = SlideView(cache: controller.cache)
         for view in [currentView, nextView] {
-            view.pageBoxProvider = { [unowned deck] in deck.pageBox(at: $0) }
+            view.pageGeometryProvider = { [unowned deck] in deck.pageGeometry(at: $0) }
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         notesScroll = NSTextView.scrollableTextView()
@@ -51,8 +51,10 @@ final class PresenterWindowController: PresentationObserver {
         )
         window.title = "Lectern - \(deck.title) (presenter)"
         window.isReleasedWhenClosed = false
-        window.contentMinSize = NSSize(width: 900, height: 580)
+        window.contentMinSize = NSSize(width: 900, height: 560)
         window.appearance = NSAppearance(named: .darkAqua)
+        super.init()
+        window.delegate = self
 
         let root = NSView()
         root.wantsLayer = true
@@ -66,7 +68,8 @@ final class PresenterWindowController: PresentationObserver {
         timerView.onStartPause = { [unowned controller] in controller.perform(.toggleTimer) }
         timerView.onReset = { [unowned controller] in controller.perform(.resetTimer) }
 
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        // 4 Hz so the displayed seconds never lag the real ones by up to a second.
+        let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -115,16 +118,28 @@ final class PresenterWindowController: PresentationObserver {
             bar.addSubview(view)
         }
         blackoutBadge.isHidden = true
+        clockLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         endLabel.translatesAutoresizingMaskIntoConstraints = false
         endLabel.isHidden = true
 
-        let box = deck.pageBox(at: 0)
-        let aspect = box.height / max(box.width, 1)
+        let size = deck.pageGeometry(at: 0).displaySize
+        let aspect = size.height / max(size.width, 1)
 
+        // "Fill" preferences stay below the window's size-stay-put priority (500): above it, Auto Layout
+        // resizes the window to make them satisfiable instead of fitting the slides into the window.
+        let fillPriority = NSLayoutConstraint.Priority(400)
         let widthFill = currentView.widthAnchor.constraint(equalTo: stage.widthAnchor)
-        widthFill.priority = .defaultHigh - 1
+        widthFill.priority = fillPriority
         let heightFill = currentView.heightAnchor.constraint(equalTo: stage.heightAnchor)
-        heightFill.priority = .defaultHigh - 1
+        heightFill.priority = fillPriority
+        // The next slide fits its column by aspect: width fills the column unless the height cap bites.
+        let nextWidthFill = nextView.widthAnchor.constraint(equalTo: rightColumn.widthAnchor)
+        nextWidthFill.priority = fillPriority
+        let notesMinHeight = notesScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80)
+        notesMinHeight.priority = NSLayoutConstraint.Priority(999)
+        // Timer stays centred while it can; it yields to the counter and the clock before they truncate.
+        let timerCentred = timerView.centerXAnchor.constraint(equalTo: bar.centerXAnchor)
+        timerCentred.priority = NSLayoutConstraint.Priority(249)
 
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: margin),
@@ -142,8 +157,8 @@ final class PresenterWindowController: PresentationObserver {
             rightColumn.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -8),
             rightColumn.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: 0.36),
 
-            currentView.leadingAnchor.constraint(equalTo: stage.leadingAnchor),
-            currentView.topAnchor.constraint(equalTo: stage.topAnchor),
+            currentView.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+            currentView.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
             currentView.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor),
             currentView.heightAnchor.constraint(lessThanOrEqualTo: stage.heightAnchor),
             currentView.heightAnchor.constraint(equalTo: currentView.widthAnchor, multiplier: aspect),
@@ -158,9 +173,11 @@ final class PresenterWindowController: PresentationObserver {
             nextCaption.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
             nextCaption.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
             nextView.topAnchor.constraint(equalTo: nextCaption.bottomAnchor, constant: 6),
-            nextView.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
-            nextView.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
+            nextView.centerXAnchor.constraint(equalTo: rightColumn.centerXAnchor),
+            nextView.widthAnchor.constraint(lessThanOrEqualTo: rightColumn.widthAnchor),
+            nextView.heightAnchor.constraint(lessThanOrEqualTo: rightColumn.heightAnchor, multiplier: 0.45),
             nextView.heightAnchor.constraint(equalTo: nextView.widthAnchor, multiplier: aspect),
+            nextWidthFill, notesMinHeight,
             endLabel.centerXAnchor.constraint(equalTo: nextView.centerXAnchor),
             endLabel.centerYAnchor.constraint(equalTo: nextView.centerYAnchor),
             notesCaption.topAnchor.constraint(equalTo: nextView.bottomAnchor, constant: 14),
@@ -173,7 +190,9 @@ final class PresenterWindowController: PresentationObserver {
 
             counter.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
             counter.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            timerView.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
+            timerCentred,
+            counter.trailingAnchor.constraint(lessThanOrEqualTo: timerView.leadingAnchor, constant: -12),
+            timerView.trailingAnchor.constraint(lessThanOrEqualTo: clockLabel.leadingAnchor, constant: -12),
             timerView.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
             clockLabel.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
             clockLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
@@ -196,8 +215,9 @@ final class PresenterWindowController: PresentationObserver {
             notesCaption.stringValue = "NOTES  -  \(Int(state.notesFontSize)) pt"
         }
         if change.contains(.blackout) {
+            // Only the audience goes black; the speaker keeps seeing the slide, dimmed, with the badge.
             blackoutBadge.isHidden = !state.blackout
-            currentView.blackedOut = state.blackout
+            currentView.dimmed = state.blackout
         }
         if change.contains(.goto) { gotoHUD.update(buffer: state.gotoBuffer) }
         if change.contains(.timer) { tick() }
@@ -228,11 +248,17 @@ final class PresenterWindowController: PresentationObserver {
         )
     }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)  // closing either window is a quit request (confirmed while presenting)
+        return false
+    }
+
     func close() {
         ticker?.invalidate()
         ticker = nil
         currentView.detach()
         nextView.detach()
+        window.delegate = nil
         window.close()
     }
 

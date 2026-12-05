@@ -21,6 +21,10 @@ public enum QAStep: Equatable, Sendable {
     case clickVideo
     case nextLogical
     case prevLogical
+    /// Resize a window's content area (`resize:presenter:900x560`).
+    case resize(QAFocusTarget, width: Int, height: Int)
+    /// Answer the pending quit-confirm sheet: `true` presses Quit (`alert:confirm`), `false` Cancel (`alert:cancel`).
+    case alert(confirm: Bool)
     case quit
 }
 
@@ -100,6 +104,24 @@ public enum QAScript {
                 throw .badArgument(step: "click", value: argument)
             }
             return .clickVideo
+        case "alert":
+            guard let argument, !argument.isEmpty else { throw .missingArgument("alert") }
+            switch argument.lowercased() {
+            case "confirm": return .alert(confirm: true)
+            case "cancel": return .alert(confirm: false)
+            default: throw .badArgument(step: "alert", value: argument)
+            }
+        case "resize":
+            guard let argument, !argument.isEmpty else { throw .missingArgument("resize") }
+            let parts = argument.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, let target = QAFocusTarget(rawValue: parts[0].lowercased()) else {
+                throw .badArgument(step: "resize", value: argument)
+            }
+            let size = parts[1].lowercased().split(separator: "x", omittingEmptySubsequences: false)
+            guard size.count == 2, let w = Int(size[0]), let h = Int(size[1]), w >= 1, h >= 1 else {
+                throw .badArgument(step: "resize", value: argument)
+            }
+            return .resize(target, width: w, height: h)
         case "nextlogical" where argument == nil:
             return .nextLogical
         case "prevlogical" where argument == nil, "previouslogical" where argument == nil:

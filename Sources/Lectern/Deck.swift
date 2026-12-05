@@ -21,15 +21,14 @@ enum DeckError: Error, CustomStringConvertible {
 @MainActor
 final class Deck {
     let url: URL
-    let document: PDFDocument
     let pageCount: Int
     let pdfpc: PdfpcDocument?
     let labels: PageLabelProvider
     let notes: NotesProvider
     let overlayMap: OverlayMap
     let videoLinks: [Int: [VideoLink]]
-    /// Crop box per page (absolute page space), size adjusted for page rotation.
-    let pageBoxes: [CGRect]
+    /// Crop box (absolute, unrotated page space) and rotation per page.
+    let pageGeometries: [PageGeometry]
 
     var title: String { url.deletingPathExtension().lastPathComponent }
 
@@ -38,7 +37,6 @@ final class Deck {
         if document.isLocked, !document.unlock(withPassword: "") { throw DeckError.locked(url) }
         guard document.pageCount > 0 else { throw DeckError.empty(url) }
         self.url = url
-        self.document = document
         let count = document.pageCount
         pageCount = count
 
@@ -58,16 +56,16 @@ final class Deck {
             overlays: overlays
         )
         videoLinks = PdfLinkScanner.videoLinks(from: document, pdfURL: url)
-        pageBoxes = (0..<count).map { index in
-            guard let page = document.page(at: index) else { return CGRect(x: 0, y: 0, width: 4, height: 3) }
-            var box = page.bounds(for: .cropBox)
-            if page.rotation % 180 != 0 { box.size = CGSize(width: box.height, height: box.width) }
-            return box
+        pageGeometries = (0..<count).map { index in
+            guard let page = document.page(at: index) else { return Self.fallbackGeometry }
+            return PageGeometry(cropBox: page.bounds(for: .cropBox), rotation: page.rotation)
         }
     }
 
-    func pageBox(at index: Int) -> CGRect {
-        pageBoxes.indices.contains(index) ? pageBoxes[index] : CGRect(x: 0, y: 0, width: 4, height: 3)
+    private static let fallbackGeometry = PageGeometry(cropBox: CGRect(x: 0, y: 0, width: 4, height: 3))
+
+    func pageGeometry(at index: Int) -> PageGeometry {
+        pageGeometries.indices.contains(index) ? pageGeometries[index] : Self.fallbackGeometry
     }
 
     func videoLinks(at index: Int) -> [VideoLink] { videoLinks[index] ?? [] }

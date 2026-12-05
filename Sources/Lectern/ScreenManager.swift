@@ -9,8 +9,10 @@ final class ScreenManager {
     private unowned let presenter: PresenterWindowController
     private let windowed: Bool
     private(set) var swapped = false
-    /// Set by `f`; overrides the planner's full-screen decision until the next swap.
+    /// Set by `f`; overrides the planner's full-screen decision until the next swap (`swap()` clears it).
     private var fullscreenOverride: Bool?
+    /// The planner's audience screen from the last `apply` (nil with fewer than two screens).
+    private var audienceScreen: NSScreen?
     private var observer: NSObjectProtocol?
 
     init(
@@ -46,6 +48,8 @@ final class ScreenManager {
 
     func apply(initial: Bool, replaceWindows: Bool = false) {
         let pairs = screenPairs()
+        // `swapped` only means something with two or more displays; unplugging resets the roles.
+        if pairs.count < 2 { swapped = false }
         let plan = ScreenPlanner.plan(screens: pairs.map(\.info), windowed: windowed, swapped: swapped)
         func screen(_ id: Int?) -> NSScreen? { pairs.first { $0.info.id == id }?.screen }
         let place = initial || replaceWindows
@@ -55,9 +59,15 @@ final class ScreenManager {
             position(presenter.window, size: PresenterWindowController.defaultSize, on: presenterScreen, offset: .zero)
         }
 
-        if let audienceScreen = screen(plan.audienceScreen) {
+        audienceScreen = screen(plan.audienceScreen)
+        if let audienceScreen {
             let wantFull = fullscreenOverride ?? plan.audienceFullscreen
             if wantFull {
+                // Park the windowed frame on the audience screen first, so leaving full screen (`f`, or the
+                // projector going away) restores a sensible frame instead of the window's creation origin.
+                if !audience.isFullscreen && place {
+                    position(audience.window, size: AudienceWindowController.defaultSize, on: audienceScreen, offset: .zero)
+                }
                 audience.enterFullscreen(on: audienceScreen)
             } else {
                 audience.exitFullscreen(fallback: defaultAudienceFrame(on: audienceScreen))
@@ -69,7 +79,7 @@ final class ScreenManager {
                 audience.enterFullscreen(on: target)
             } else {
                 if audience.isFullscreen, let target = presenterScreen {
-                    audience.exitFullscreen(fallback: defaultAudienceFrame(on: target))
+                    audience.exitFullscreen(fallback: frame(size: AudienceWindowController.defaultSize, on: target, offset: CGPoint(x: 90, y: -70)))
                 }
                 if place, let target = presenterScreen {
                     position(audience.window, size: AudienceWindowController.defaultSize, on: target, offset: CGPoint(x: 90, y: -70))
@@ -100,14 +110,21 @@ final class ScreenManager {
 
     /// `s`: exchange audience and presenter displays. With one screen the two windows swap frames.
     func swap() {
+        fullscreenOverride = nil
         if NSScreen.screens.count >= 2 {
             swapped.toggle()
             apply(initial: false, replaceWindows: true)
         } else if !audience.isFullscreen {
-            let a = audience.window.frame
-            let p = presenter.window.frame
-            audience.window.setFrame(p, display: true)
-            presenter.window.setFrame(a, display: true)
+            // Exchange positions only (window centres) and keep each window's own size, so a second `s`
+            // restores both frames exactly even when one window is below the other's minimum size.
+            var a = audience.window.frame
+            var p = presenter.window.frame
+            let aCentre = CGPoint(x: a.midX, y: a.midY)
+            let pCentre = CGPoint(x: p.midX, y: p.midY)
+            a.origin = CGPoint(x: pCentre.x - a.width / 2, y: pCentre.y - a.height / 2)
+            p.origin = CGPoint(x: aCentre.x - p.width / 2, y: aCentre.y - p.height / 2)
+            audience.window.setFrame(a, display: true)
+            presenter.window.setFrame(p, display: true)
             swapped.toggle()
         }
     }
@@ -116,11 +133,12 @@ final class ScreenManager {
     func toggleFullscreen() {
         if audience.isFullscreen {
             fullscreenOverride = false
-            let screen = audience.window.screen ?? NSScreen.screens.first
+            let screen = audienceScreen ?? audience.window.screen ?? NSScreen.screens.first
             audience.exitFullscreen(fallback: screen.map(defaultAudienceFrame(on:)) ?? NSRect(x: 100, y: 100, width: 960, height: 600))
         } else {
             fullscreenOverride = true
-            if let screen = audience.window.screen ?? NSScreen.screens.first {
+            // Re-enter on the planner's audience screen, never on the presenter's.
+            if let screen = audienceScreen ?? audience.window.screen ?? NSScreen.screens.first {
                 audience.enterFullscreen(on: screen)
             }
         }

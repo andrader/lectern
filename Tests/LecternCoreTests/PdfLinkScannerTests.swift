@@ -80,15 +80,15 @@ struct PdfLinkScannerTests {
         let raws = PdfLinkScanner.rawLinks(from: doc, pdfURL: url)
         #expect(raws.count == 8)
         let byPage = Dictionary(uniqueKeysWithValues: raws.map { ($0.page, $0.target) })
-        #expect(byPage[0] == "assets/demo.mp4")
-        #expect(byPage[1] == "file:assets/demo.mp4")
+        #expect(byPage[0] == "../assets/demo.mp4")
+        #expect(byPage[1] == "file:../assets/demo.mp4")
         #expect(byPage[2] == "file:///nonexistent/lectern/demo.mp4")
-        #expect(byPage[3] == "./assets/demo.mp4")
-        #expect(byPage[4] == "assets/my%20demo.mp4")
-        #expect(byPage[5] == "../assets/demo.mp4")
+        #expect(byPage[3] == "./../assets/demo.mp4")
+        #expect(byPage[4] == "../assets/my%20demo.mp4")
+        #expect(byPage[5] == "../assets/../assets/demo.mp4")
         #expect(byPage[6] == "https://example.com/demo.mp4")
         // Literal space stays literal (one link, not a PDFKit "%20" twin).
-        #expect(byPage[7] == "assets/my demo.mp4")
+        #expect(byPage[7] == "../assets/my demo.mp4")
 
         let links = PdfLinkScanner.videoLinks(from: doc, pdfURL: url)
         // https is ignored; the other seven are videos, one link per page.
@@ -96,16 +96,14 @@ struct PdfLinkScannerTests {
         #expect(links.values.allSatisfy { $0.count == 1 })
         #expect(links[7]?.first?.url.lastPathComponent == "my demo.mp4")
         let demo = TestFixturePaths.demoVideo.standardizedFileURL
-        // Relative forms resolve against TestFixtures/linkforms/ (the PDF's directory).
-        let linkformsDir = url.deletingLastPathComponent()
-        #expect(links[0]?.first?.url.path == linkformsDir.appendingPathComponent("assets/demo.mp4").path)
-        #expect(links[0]?.first?.exists == false)
-        #expect(links[1]?.first?.url.path == linkformsDir.appendingPathComponent("assets/demo.mp4").path)
-        #expect(links[3]?.first?.url.path == linkformsDir.appendingPathComponent("assets/demo.mp4").path)
+        // Relative forms resolve against TestFixtures/linkforms/ (the PDF's directory); `../assets/demo.mp4`
+        // from there is the real fixture video, for every form that points at it.
+        for page in [0, 1, 3, 5] {
+            #expect(links[page]?.first?.url.standardizedFileURL == demo, "page \(page)")
+            #expect(links[page]?.first?.exists == true, "page \(page)")
+        }
         #expect(links[4]?.first?.url.lastPathComponent == "my demo.mp4")
-        // ../assets/demo.mp4 from TestFixtures/linkforms/ is the real fixture video.
-        #expect(links[5]?.first?.url.standardizedFileURL == demo)
-        #expect(links[5]?.first?.exists == true)
+        #expect(links[4]?.first?.exists == false)
         // The absolute form is a fixed placeholder that does not exist.
         #expect(links[2]?.first?.url.path == "/nonexistent/lectern/demo.mp4")
         #expect(links[2]?.first?.exists == false)

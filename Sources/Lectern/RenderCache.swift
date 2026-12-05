@@ -37,7 +37,12 @@ final class RenderCache {
     private var freeRenderers: [Int]
     private var inflight: Set<Key> = []
     private var pending: [Key] = []
-    private var waiters: [Key: [Completion]] = [:]
+    private var waiters: [Key: [Waiter]] = [:]
+
+    private struct Waiter {
+        let owner: ObjectIdentifier
+        let completion: Completion
+    }
 
     private var sizesByOwner: [ObjectIdentifier: PixelSize] = [:]
     private var prefetchPages: [Int] = []
@@ -66,6 +71,7 @@ final class RenderCache {
         let id = ObjectIdentifier(owner)
         if sizesByOwner[id] == size { return }
         sizesByOwner[id] = size
+        if size == nil { dropWaiters(ofOwner: id) }
         enqueuePrefetch()
         evict()
         pump()
@@ -100,16 +106,24 @@ final class RenderCache {
         entries.filter { $0.key.page == page }.max { $0.value.bytes < $1.value.bytes }?.value.image
     }
 
-    /// Requests a rendering; `completion` runs on the main actor (immediately on a cache hit).
-    func request(page: Int, size: PixelSize, completion: @escaping Completion) {
+    /// Requests a rendering; `completion` runs on the main actor (immediately on a cache hit). Waiters of an
+    /// owner are dropped when it unregisters (`setSize(nil, forOwner:)`).
+    func request(page: Int, size: PixelSize, owner: AnyObject, completion: @escaping Completion) {
         let key = Key(page: page, size: size)
         if let entry = entries[key] {
             completion(entry.image)
             return
         }
-        waiters[key, default: []].append(completion)
+        waiters[key, default: []].append(Waiter(owner: ObjectIdentifier(owner), completion: completion))
         enqueue(key)
         pump()
+    }
+
+    private func dropWaiters(ofOwner id: ObjectIdentifier) {
+        for key in Array(waiters.keys) {
+            let remaining = waiters[key]?.filter { $0.owner != id } ?? []
+            waiters[key] = remaining.isEmpty ? nil : remaining
+        }
     }
 
     /// Suspends until nothing is pending or rendering.
@@ -135,11 +149,14 @@ final class RenderCache {
         }
     }
 
+    /// A job is only worth running while some view still shows (or will soon show) that page at that size.
+    /// Waiters on a page that was skipped (arrow key held down) are stale: the views ignore their results.
     private func isWanted(_ key: Key) -> Bool {
-        waiters[key] != nil || (registeredSizes.contains(key.size) && prefetchPages.contains(key.page))
+        registeredSizes.contains(key.size) && prefetchPages.contains(key.page)
     }
 
     private func nextJob() -> Key? {
+        for key in pending where !isWanted(key) { waiters[key] = nil }
         pending.removeAll { !isWanted($0) }
         let focus = focusPage
         func score(_ key: Key) -> Int {
@@ -179,7 +196,7 @@ final class RenderCache {
             totalBytes += result.byteCount
         }
         let callbacks = waiters.removeValue(forKey: key) ?? []
-        for callback in callbacks { callback(result?.image) }
+        for waiter in callbacks { waiter.completion(result?.image) }
         evict()
         pump()
     }

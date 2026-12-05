@@ -29,6 +29,22 @@ struct QAScriptTests {
         #expect(steps == [.focus(.audience), .focus(.presenter), .clickVideo, .nextLogical, .prevLogical, .quit])
     }
 
+    @Test func resizeStep() throws {
+        #expect(try QAScript.parse("resize:presenter:900x560,resize:audience:1920X1080")
+            == [.resize(.presenter, width: 900, height: 560), .resize(.audience, width: 1920, height: 1080)])
+        #expect(throws: QAScriptError.missingArgument("resize")) { try QAScript.parse("resize") }
+        #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter")) { try QAScript.parse("resize:presenter") }
+        #expect(throws: QAScriptError.badArgument(step: "resize", value: "x:10x10")) { try QAScript.parse("resize:x:10x10") }
+        #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter:0x10")) { try QAScript.parse("resize:presenter:0x10") }
+        #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter:10")) { try QAScript.parse("resize:presenter:10") }
+    }
+
+    @Test func alertStep() throws {
+        #expect(try QAScript.parse("alert:cancel,alert:CONFIRM") == [.alert(confirm: false), .alert(confirm: true)])
+        #expect(throws: QAScriptError.missingArgument("alert")) { try QAScript.parse("alert") }
+        #expect(throws: QAScriptError.badArgument(step: "alert", value: "maybe")) { try QAScript.parse("alert:maybe") }
+    }
+
     @Test func whitespaceAndEmptyTokensAreSkipped() throws {
         #expect(try QAScript.parse(" next , ,page:2,") == [.key("next"), .page(2)])
         #expect(try QAScript.parse("") == [])

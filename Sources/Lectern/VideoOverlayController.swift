@@ -64,6 +64,12 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
     private var lastError: String?
     private var missing = false
 
+    // QA frame capture (see `VideoControlling.qaCaptureEnabled`).
+    var qaCaptureEnabled = false
+    private var videoOutput: AVPlayerItemVideoOutput?
+    private var lastQAFrame: CGImage?
+    private let ciContext = CIContext()
+
     init(controller: PresentationController) {
         self.controller = controller
         controller.addObserver(self)
@@ -133,6 +139,31 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         return state
     }
 
+    func qaVideoRect(in view: SlideView) -> CGRect? {
+        guard let surface = surface(for: view), surface.container.superlayer != nil, !view.blackedOut else { return nil }
+        return surface.container.frame
+    }
+
+    func qaVideoFrame() async -> CGImage? {
+        guard link != nil, let item else { return nil }
+        let time = item.currentTime()
+        if let output = videoOutput,
+            let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil)
+        {
+            let image = CIImage(cvPixelBuffer: buffer)
+            if let cg = ciContext.createCGImage(image, from: image.extent) {
+                lastQAFrame = cg
+                return cg
+            }
+        }
+        let generator = AVAssetImageGenerator(asset: item.asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        if let result = try? await generator.image(at: time) { return result.image }
+        return lastQAFrame
+    }
+
     // MARK: - PresentationObserver
 
     func presentationDidChange(_ state: PresentationState, change: PresentationChange) {
@@ -153,6 +184,14 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         let item = AVPlayerItem(url: target.url)
         let player = AVPlayer(playerItem: item)
         player.actionAtItemEnd = .pause  // stay on the last frame
+        if qaCaptureEnabled {
+            let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            ])
+            item.add(output)
+            videoOutput = output
+            lastQAFrame = nil
+        }
         self.item = item
         self.player = player
         link = target
@@ -203,6 +242,7 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         player?.replaceCurrentItem(with: nil)
         player = nil
         item = nil
+        videoOutput = nil
         link = nil
         ended = false
     }
@@ -273,12 +313,12 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         removeBadge()
         let layer = CATextLayer()
         layer.string = text
-        layer.fontSize = 13
+        layer.fontSize = 11
         layer.foregroundColor = NSColor.white.cgColor
         layer.backgroundColor = NSColor.black.withAlphaComponent(0.8).cgColor
         layer.alignmentMode = .center
         layer.truncationMode = .end
-        layer.cornerRadius = 4
+        layer.cornerRadius = 3
         layer.contentsScale = presenterView.window?.backingScaleFactor ?? 2
         badge = layer
         badgeLink = target
@@ -289,9 +329,17 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
     }
 
     private func placeBadge(_ layer: CATextLayer, for target: VideoLink) {
+        // Compact badge on the link rect's top-left corner (just above it when there is room), so it never
+        // covers the link text in the middle.
         let rect = presenterView.rectOnView(forPageRect: target.rectInPage)
-        let width = min(max(rect.width, 220), presenterView.bounds.width)
-        layer.frame = CGRect(x: rect.midX - width / 2, y: rect.midY - 11, width: width, height: 22)
+        let font = NSFont.systemFont(ofSize: layer.fontSize)
+        let text = (layer.string as? String) ?? ""
+        let textWidth = (text as NSString).size(withAttributes: [.font: font]).width
+        let height: CGFloat = 16
+        let width = min(ceil(textWidth) + 12, max(presenterView.bounds.width - rect.minX, 40))
+        let above = rect.maxY + 2 + height <= presenterView.bounds.height
+        let y = above ? rect.maxY + 2 : rect.maxY - height
+        layer.frame = CGRect(x: max(rect.minX, 0), y: y, width: width, height: height)
     }
 
     private func removeBadge() {

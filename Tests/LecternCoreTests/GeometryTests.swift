@@ -126,6 +126,47 @@ struct GeometryTests {
         #expect(Geometry.pagePoint(forViewPoint: CGPoint(x: 50, y: 50), pageBounds: .zero, viewFit: fit) == nil)
     }
 
+    @Test func pageGeometryNormalisesRotation() {
+        let box = CGRect(x: 0, y: 0, width: 400, height: 300)
+        #expect(PageGeometry(cropBox: box, rotation: 450).rotation == 90)
+        #expect(PageGeometry(cropBox: box, rotation: -90).rotation == 270)
+        #expect(PageGeometry(cropBox: box, rotation: 90).displaySize == CGSize(width: 300, height: 400))
+        #expect(PageGeometry(cropBox: box, rotation: 180).displaySize == CGSize(width: 400, height: 300))
+    }
+
+    @Test func rotatedRectOnViewFollowsClockwiseRotation() {
+        // 400x300 page (origin 100,50), link in the bottom-left corner of the unrotated page.
+        let box = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let link = CGRect(x: 100, y: 50, width: 40, height: 30)
+        let fit = CGRect(x: 0, y: 0, width: 300, height: 400) // displayed rotated, scale 1
+        // 90 clockwise: bottom-left goes to top-left.
+        expectClose(
+            Geometry.rectOnView(pageRect: link, geometry: PageGeometry(cropBox: box, rotation: 90), viewFit: fit),
+            CGRect(x: 0, y: 360, width: 30, height: 40))
+        // 270 clockwise: bottom-left goes to bottom-right.
+        expectClose(
+            Geometry.rectOnView(pageRect: link, geometry: PageGeometry(cropBox: box, rotation: 270), viewFit: fit),
+            CGRect(x: 270, y: 0, width: 30, height: 40))
+        // 180: bottom-left goes to top-right.
+        let fit180 = CGRect(x: 0, y: 0, width: 400, height: 300)
+        expectClose(
+            Geometry.rectOnView(pageRect: link, geometry: PageGeometry(cropBox: box, rotation: 180), viewFit: fit180),
+            CGRect(x: 360, y: 270, width: 40, height: 30))
+    }
+
+    @Test func rotatedPagePointInvertsRectOnView() throws {
+        let box = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let link = CGRect(x: 220, y: 120, width: 60, height: 40)
+        for rotation in [0, 90, 180, 270] {
+            let g = PageGeometry(cropBox: box, rotation: rotation)
+            let fit = CGRect(origin: CGPoint(x: 12, y: 7), size: g.displaySize)
+            let rect = Geometry.rectOnView(pageRect: link, geometry: g, viewFit: fit)
+            let p = try #require(Geometry.pagePoint(forViewPoint: CGPoint(x: rect.midX, y: rect.midY), geometry: g, viewFit: fit))
+            #expect(abs(p.x - link.midX) < 0.001 && abs(p.y - link.midY) < 0.001, "rotation \(rotation)")
+            #expect(Geometry.pagePoint(forViewPoint: CGPoint(x: -5, y: -5), geometry: g, viewFit: fit) == nil)
+        }
+    }
+
     @Test func pixelSizeRetina() {
         #expect(Geometry.pixelSize(forViewSize: CGSize(width: 960, height: 600), scale: 2) == CGSize(width: 1920, height: 1200))
     }

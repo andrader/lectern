@@ -103,6 +103,8 @@ final class CounterLabel: NSView {
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(value)
         addSubview(total)
+        // When space is short the label truncates, never the "/ N" part.
+        total.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(260), for: .horizontal)
         NSLayoutConstraint.activate([
             value.leadingAnchor.constraint(equalTo: leadingAnchor),
             value.topAnchor.constraint(equalTo: topAnchor),

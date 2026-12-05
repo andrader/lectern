@@ -28,7 +28,14 @@ enum MainMenu {
         open.target = target
         file.addItem(open)
         file.addItem(.separator())
-        file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let close = NSMenuItem(title: "Close (Quit)", action: #selector(AppDelegate.closeWindow(_:)), keyEquivalent: "w")
+        close.target = target
+        file.addItem(close)
+
+        // Edit: lets the notes text be copied (Cmd+C goes to the first responder).
+        let edit = submenu(in: main, title: "Edit")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
         // View
         let view = submenu(in: main, title: "View")

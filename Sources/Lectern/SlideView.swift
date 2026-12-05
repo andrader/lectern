@@ -16,8 +16,8 @@ final class SlideView: NSView {
     /// Container above the slide for video layers; same frame as the view's bounds.
     let overlayLayer = CALayer()
 
-    /// Crop box (page space, rotation-adjusted size) of a page.
-    var pageBoxProvider: ((Int) -> CGRect)?
+    /// Crop box and rotation of a page.
+    var pageGeometryProvider: ((Int) -> PageGeometry)?
     /// Click inside the slide: page index and the point in page space (absolute PDF coordinates).
     var onClick: ((Int, CGPoint) -> Void)?
     /// Called after the slide/overlay frames were recomputed.
@@ -42,6 +42,19 @@ final class SlideView: NSView {
         }
     }
 
+    /// Shows the slide dimmed (the presenter's own view while the audience is blacked out).
+    var dimmed = false {
+        didSet {
+            guard dimmed != oldValue else { return }
+            withoutActions {
+                slideLayer.opacity = dimmed ? Self.dimmedOpacity : 1
+                overlayLayer.opacity = dimmed ? Self.dimmedOpacity : 1
+            }
+        }
+    }
+
+    static let dimmedOpacity: Float = 0.4
+
     init(cache: RenderCache) {
         self.cache = cache
         super.init(frame: .zero)
@@ -60,7 +73,13 @@ final class SlideView: NSView {
     /// Unregisters this view from the cache (call before discarding the view).
     func detach() {
         resizeTask?.cancel()
-        cache.setSize(nil, forOwner: self)
+        resizeTask = nil
+        onClick = nil
+        onLayout = nil
+        onDisplay = nil
+        pageGeometryProvider = nil
+        requestedKey = nil
+        cache.setSize(nil, forOwner: self)  // also drops this owner's waiters
     }
 
     // MARK: - Geometry
@@ -71,27 +90,28 @@ final class SlideView: NSView {
         layer?.backgroundColor = NSColor.black.cgColor
     }
 
-    private var pageBox: CGRect? {
-        guard let pageIndex, let box = pageBoxProvider?(pageIndex), box.width > 0, box.height > 0 else { return nil }
-        return box
+    private var pageGeometry: PageGeometry? {
+        guard let pageIndex, let geometry = pageGeometryProvider?(pageIndex), geometry.isValid else { return nil }
+        return geometry
     }
 
-    /// Where the page is drawn in this view (letterboxed).
+    /// Where the (rotated) page is drawn in this view (letterboxed).
     var fitRect: CGRect {
-        guard let box = pageBox else { return .zero }
-        return Geometry.fitRect(content: box.size, in: bounds)
+        guard let geometry = pageGeometry else { return .zero }
+        return Geometry.fitRect(content: geometry.displaySize, in: bounds)
     }
 
-    /// Converts a rect in absolute page space (e.g. a link annotation's bounds) into view coordinates.
+    /// Converts a rect in absolute unrotated page space (e.g. a link annotation's bounds) into view
+    /// coordinates, honouring /Rotate.
     func rectOnView(forPageRect rect: CGRect) -> CGRect {
-        guard let box = pageBox else { return .zero }
-        return Geometry.rectOnView(pageRect: rect, pageBounds: box, viewFit: fitRect)
+        guard let geometry = pageGeometry else { return .zero }
+        return Geometry.rectOnView(pageRect: rect, geometry: geometry, viewFit: fitRect)
     }
 
-    /// Converts a view point into absolute page space; nil outside the slide.
+    /// Converts a view point into absolute unrotated page space (honouring /Rotate); nil outside the slide.
     func pagePoint(forViewPoint point: CGPoint) -> CGPoint? {
-        guard let box = pageBox else { return nil }
-        return Geometry.pagePoint(forViewPoint: point, pageBounds: box, viewFit: fitRect)
+        guard let geometry = pageGeometry else { return nil }
+        return Geometry.pagePoint(forViewPoint: point, geometry: geometry, viewFit: fitRect)
     }
 
     private func withoutActions(_ body: () -> Void) {
@@ -103,7 +123,7 @@ final class SlideView: NSView {
 
     private func updateFrames() {
         withoutActions {
-            slideLayer.frame = fitRect
+            slideLayer.frame = backingAlignedRect(fitRect, options: .alignAllEdgesNearest)
             overlayLayer.frame = bounds
         }
     }
@@ -153,7 +173,7 @@ final class SlideView: NSView {
         if let fallback = cache.fallbackImage(page: page) {
             show(fallback, page: page, exact: false)
         }
-        cache.request(page: page, size: size) { [weak self] image in
+        cache.request(page: page, size: size, owner: self) { [weak self] image in
             guard let self, self.requestedKey == key, let image else { return }
             self.show(image, page: page, exact: true)
         }
