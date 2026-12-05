@@ -13,8 +13,16 @@ final class QAHarness {
     private let outDir: URL
     private let quitWhenDone: Bool
     private let quit: () -> Void
-    private let activeAlert: () -> NSAlert?
+    private let activeModal: () -> Modal?
+    private let openPanel: () -> Void
     private var shotCounter = 0
+
+    /// A modal window (alert or open panel) currently inside `runModal`.
+    struct Modal {
+        let window: NSWindow
+        let title: String
+        let isPanel: Bool
+    }
 
     // Alerts run modally (`runModal`), which starves Tasks, so a timer in the common and modal-panel run-loop
     // modes watches for them. It answers each alert, in order, with the answers of the script's `alert:` steps.
@@ -22,18 +30,21 @@ final class QAHarness {
     private var alertsHandled = 0
     private var alertSteps = 0
     private var alertTimer: Timer?
-    private var alertFirstSeen: (alert: NSAlert, at: Date)?
+    private var alertFirstSeen: (window: NSWindow, at: Date)?
     private var lastAlertEvidence: [String: Any]?
+    private var lastPanelEvidence: [String: Any]?
 
     init(
         controller: PresentationController,
         steps: [QAStep],
         outDir: URL?,
         quitWhenDone: Bool,
-        activeAlert: @escaping () -> NSAlert?,
+        activeModal: @escaping () -> Modal?,
+        openPanel: @escaping () -> Void,
         quit: @escaping () -> Void
     ) {
-        self.activeAlert = activeAlert
+        self.activeModal = activeModal
+        self.openPanel = openPanel
         self.controller = controller
         self.steps = steps
         self.outDir = outDir ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lectern-qa", isDirectory: true)
@@ -99,6 +110,10 @@ final class QAHarness {
                 controller.perform(.nextLogical)
             case .prevLogical:
                 controller.perform(.previousLogical)
+            case .openPanel:
+                // Blocks in `runModal` until the watcher timer has recorded the panel and cancelled it.
+                openPanel()
+                qaPrint("openpanel done")
             case .quit:
                 finish()
                 return
@@ -109,7 +124,7 @@ final class QAHarness {
 
     private func startAlertWatcher() {
         alertAnswers = steps.compactMap { if case .alert(let confirm) = $0 { confirm } else { nil } }
-        guard !alertAnswers.isEmpty else { return }
+        guard !alertAnswers.isEmpty || steps.contains(.openPanel) else { return }
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.watchAlert() }
         }
@@ -121,25 +136,33 @@ final class QAHarness {
     /// Runs inside the modal session. Once an alert has been on screen for a moment (so its occlusion state is
     /// settled) it records the evidence and presses the scripted button via `stopModal`.
     private func watchAlert() {
-        guard let alert = activeAlert(), NSApp.modalWindow === alert.window, alertsHandled < alertAnswers.count else {
+        guard let modal = activeModal(), NSApp.modalWindow === modal.window, modal.isPanel || alertsHandled < alertAnswers.count
+        else {
             alertFirstSeen = nil
             return
         }
-        let seen = alertFirstSeen?.alert === alert ? alertFirstSeen!.at : Date()
-        alertFirstSeen = (alert, seen)
+        let seen = alertFirstSeen?.window === modal.window ? alertFirstSeen!.at : Date()
+        alertFirstSeen = (modal.window, seen)
         guard Date().timeIntervalSince(seen) >= 0.3 else { return }
         alertFirstSeen = nil
-        lastAlertEvidence = alertEvidence(alert)
+        if modal.isPanel {
+            lastPanelEvidence = alertEvidence(modal)
+            NSApp.stopModal(withCode: .cancel)
+            return
+        }
+        lastAlertEvidence = alertEvidence(modal)
         let confirm = alertAnswers[alertsHandled]
         alertsHandled += 1
         NSApp.stopModal(withCode: confirm ? .alertFirstButtonReturn : .alertSecondButtonReturn)
     }
 
-    private func alertEvidence(_ alert: NSAlert) -> [String: Any] {
-        let window = alert.window
+    private func alertEvidence(_ modal: Modal) -> [String: Any] {
+        let window = modal.window
         let audience = controller.audience.window
         let ordered = NSApp.orderedWindows
         let alertIndex = ordered.firstIndex(of: window)
+        let audienceFrame = audience.frame
+        let screens = NSScreen.screens.map { [$0.frame.minX, $0.frame.minY, $0.frame.width, $0.frame.height] }
         let audienceIndex = ordered.firstIndex(of: audience)
         // The window server's own front-to-back list of this process's on-screen windows (no permission needed
         // for numbers, layers and bounds): the ground truth for "is the alert above the audience window".
@@ -157,9 +180,13 @@ final class QAHarness {
                 ["number": info[kCGWindowNumber as String] ?? NSNull(), "layer": info[kCGWindowLayer as String] ?? NSNull(),
                  "bounds": info[kCGWindowBounds as String] ?? NSNull()]
             },
+            "frame": [window.frame.minX, window.frame.minY, window.frame.width, window.frame.height],
+            "audienceFrame": [audienceFrame.minX, audienceFrame.minY, audienceFrame.width, audienceFrame.height],
+            "overlapsAudience": window.frame.intersects(audienceFrame),
+            "screens": screens,
             "alertOnScreen": alertRank != nil,
             "alertShown": true,
-            "title": alert.messageText,
+            "title": modal.title,
             "level": window.level.rawValue,
             "isVisible": window.isVisible,
             "occlusionVisible": window.occlusionState.contains(.visible),
@@ -259,6 +286,7 @@ final class QAHarness {
         state["alertShown"] = lastAlertEvidence != nil
         state["alertTitle"] = lastAlertEvidence?["title"] ?? NSNull()
         state["alert"] = lastAlertEvidence ?? NSNull()
+        state["openPanel"] = lastPanelEvidence ?? NSNull()
         let url = outDir.appendingPathComponent("\(name).json")
         do {
             let data = try JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])

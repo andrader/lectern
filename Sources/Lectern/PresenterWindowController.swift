@@ -226,13 +226,20 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
     private func setNotes(_ note: String, size: Double, resetScroll: Bool) {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = size * 0.18
-        style.paragraphSpacing = size * 0.5
+        style.paragraphSpacing = size  // about one line between paragraphs
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: size),
             .foregroundColor: Theme.text,
             .paragraphStyle: style,
         ]
-        notesText.textStorage?.setAttributedString(NSAttributedString(string: note, attributes: attributes))
+        // A run of blank lines is one paragraph break (its gap is `paragraphSpacing`); a single newline is a
+        // plain line break (U+2028), not another paragraph.
+        let display = note
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: #"\n([ \t]*\n)+"#, with: "\u{1}", options: .regularExpression)
+            .replacingOccurrences(of: "\n", with: "\u{2028}")
+            .replacingOccurrences(of: "\u{1}", with: "\n")
+        notesText.textStorage?.setAttributedString(NSAttributedString(string: display, attributes: attributes))
         lastNote = note
         if resetScroll { notesText.scrollToBeginningOfDocument(nil) }
     }

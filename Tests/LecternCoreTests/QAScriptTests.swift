@@ -45,6 +45,11 @@ struct QAScriptTests {
         #expect(throws: QAScriptError.badArgument(step: "alert", value: "maybe")) { try QAScript.parse("alert:maybe") }
     }
 
+    @Test func openPanelStep() throws {
+        #expect(try QAScript.parse("openpanel,OpenPanel") == [.openPanel, .openPanel])
+        #expect(throws: QAScriptError.unknownStep("openpanel:x")) { try QAScript.parse("openpanel:x") }
+    }
+
     @Test func whitespaceAndEmptyTokensAreSkipped() throws {
         #expect(try QAScript.parse(" next , ,page:2,") == [.key("next"), .page(2)])
         #expect(try QAScript.parse("") == [])

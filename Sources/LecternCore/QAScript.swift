@@ -25,6 +25,8 @@ public enum QAStep: Equatable, Sendable {
     case resize(QAFocusTarget, width: Int, height: Int)
     /// Answer the pending quit-confirm sheet: `true` presses Quit (`alert:confirm`), `false` Cancel (`alert:cancel`).
     case alert(confirm: Bool)
+    /// Runs the File > Open code path; the QA watcher records the panel's visibility and cancels it.
+    case openPanel
     case quit
 }
 
@@ -126,6 +128,8 @@ public enum QAScript {
             return .nextLogical
         case "prevlogical" where argument == nil, "previouslogical" where argument == nil:
             return .prevLogical
+        case "openpanel" where argument == nil:
+            return .openPanel
         case "quit" where argument == nil:
             return .quit
         default:

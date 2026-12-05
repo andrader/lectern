@@ -64,7 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The alert currently running modally (the QA harness observes and answers it from a run-loop timer).
-    private(set) var activeAlert: NSAlert?
+    private(set) var activeModal: QAHarness.Modal?
 
     func applicationWillTerminate(_ notification: Notification) {
         keyHandler.uninstall()
@@ -76,8 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let modalLevel = AudienceWindowController.fullscreenLevel + 1
 
     private func runAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
-        activeAlert = alert
-        defer { activeAlert = nil }
+        activeModal = .init(window: alert.window, title: alert.messageText, isPanel: false)
+        defer { activeModal = nil }
         alert.window.level = Self.modalLevel
         return alert.runModal()
     }
@@ -129,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.canChooseDirectories = false
         panel.message = "Choose a PDF to present"
         panel.level = Self.modalLevel
+        activeModal = .init(window: panel, title: panel.message, isPanel: true)
+        defer { activeModal = nil }
         if panel.runModal() == .OK, let url = panel.url {
             open(url)
         } else if controller == nil {
@@ -182,7 +184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 steps: script,
                 outDir: options.qaOut,
                 quitWhenDone: options.qaQuitWhenDone,
-                activeAlert: { [weak self] in self?.activeAlert },
+                activeModal: { [weak self] in self?.activeModal },
+                openPanel: { [weak self] in self?.openDocument(nil) },
                 quit: { [weak self] in
                     self?.forceQuit = true
                     NSApp.terminate(nil)

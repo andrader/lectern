@@ -108,6 +108,8 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
             let hit = controller.deck.videoLinks(at: pageIndex).first(where: { $0.rectInPage.contains(pointInPage) })
         else { return false }
         if let active = link, active == hit, let player {
+            // Blacked out: the video stays paused (it resumes with the audience screen).
+            if controller.blackout { return true }
             pausedByBlackout = false
             if player.rate > 0 {
                 player.pause()
