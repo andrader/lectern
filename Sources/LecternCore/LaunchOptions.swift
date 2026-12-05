@@ -1,0 +1,148 @@
+import Foundation
+
+public enum LaunchError: Error, Equatable, Sendable {
+    case unknownFlag(String)
+    case missingValue(String)
+    case badPage(String)
+    case badQAScript(String)
+    case unexpectedArgument(String)
+}
+
+public struct LaunchOptions: Equatable, Sendable {
+    public var pdfPath: String?
+    public var windowed: Bool
+    /// 1-based start page.
+    public var page: Int?
+    public var qaScript: [QAStep]?
+    public var qaOut: URL?
+    public var qaQuitWhenDone: Bool
+    public var showHelp: Bool
+    public var showVersion: Bool
+
+    public init(
+        pdfPath: String? = nil,
+        windowed: Bool = false,
+        page: Int? = nil,
+        qaScript: [QAStep]? = nil,
+        qaOut: URL? = nil,
+        qaQuitWhenDone: Bool = false,
+        showHelp: Bool = false,
+        showVersion: Bool = false
+    ) {
+        self.pdfPath = pdfPath
+        self.windowed = windowed
+        self.page = page
+        self.qaScript = qaScript
+        self.qaOut = qaOut
+        self.qaQuitWhenDone = qaQuitWhenDone
+        self.showHelp = showHelp
+        self.showVersion = showVersion
+    }
+
+    public static var usage: String {
+        """
+        Usage: lectern [options] [deck.pdf]
+
+        Options:
+          --windowed      Keep both windows windowed (no full-screen audience window)
+          --page N        Start at page N (1-based)
+          --help          Show this help
+          --version       Show the version
+        """
+    }
+
+    public static var versionString: String {
+        "Lectern \(LecternVersion.current)"
+    }
+
+    /// Parses arguments WITHOUT the program name (pass `CommandLine.arguments.dropFirst()`).
+    ///
+    /// Ignores `-psn_*` and AppKit `-NS*` / `-Apple*` flags (and their value). Unknown `-`/`--` flags throw.
+    /// A second positional argument throws `.unexpectedArgument`. No PDF argument is valid (`pdfPath == nil`).
+    public static func parse(_ args: [String]) throws(LaunchError) -> LaunchOptions {
+        var options = LaunchOptions()
+        var qaQuitFlag = false
+        var index = 0
+
+        func value(for flag: String, inlineValue: String?) throws(LaunchError) -> String {
+            if let inlineValue { return inlineValue }
+            guard index + 1 < args.count, !args[index + 1].hasPrefix("--") else {
+                throw .missingValue(flag)
+            }
+            index += 1
+            return args[index]
+        }
+
+        while index < args.count {
+            let arg = args[index]
+            defer { index += 1 }
+
+            if arg.hasPrefix("-psn_") { continue }
+            if arg.hasPrefix("-NS") || arg.hasPrefix("-Apple") {
+                if index + 1 < args.count, !args[index + 1].hasPrefix("-") { index += 1 }
+                continue
+            }
+
+            if arg.hasPrefix("--") {
+                var flag = arg
+                var inline: String?
+                if let eq = arg.firstIndex(of: "=") {
+                    flag = String(arg[..<eq])
+                    inline = String(arg[arg.index(after: eq)...])
+                }
+                switch flag {
+                case "--windowed":
+                    options.windowed = true
+                case "--help":
+                    options.showHelp = true
+                case "--version":
+                    options.showVersion = true
+                case "--qa-quit":
+                    qaQuitFlag = true
+                case "--page":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    guard let n = Int(raw), n >= 1 else { throw .badPage(raw) }
+                    options.page = n
+                case "--qa-script":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    do {
+                        options.qaScript = try QAScript.parse(raw)
+                    } catch {
+                        throw .badQAScript(String(describing: error))
+                    }
+                case "--qa-out":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    options.qaOut = URL(fileURLWithPath: (raw as NSString).expandingTildeInPath)
+                default:
+                    throw .unknownFlag(arg)
+                }
+                continue
+            }
+
+            if arg == "-h" {
+                options.showHelp = true
+                continue
+            }
+            if arg.hasPrefix("-") && arg.count > 1 {
+                throw .unknownFlag(arg)
+            }
+            if options.pdfPath != nil { throw .unexpectedArgument(arg) }
+            options.pdfPath = arg
+        }
+
+        let scriptQuits = options.qaScript?.contains(.quit) ?? false
+        options.qaQuitWhenDone = qaQuitFlag || scriptQuits
+        return options
+    }
+
+    /// `pdfPath` with `~` expanded, resolved against `currentDirectory` when relative.
+    public func resolvedPDFURL(currentDirectory: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)) -> URL? {
+        guard let pdfPath, !pdfPath.isEmpty else { return nil }
+        let expanded = (pdfPath as NSString).expandingTildeInPath
+        if expanded.hasPrefix("/") {
+            return URL(fileURLWithPath: expanded).standardizedFileURL
+        }
+        let base = URL(fileURLWithPath: currentDirectory.path, isDirectory: true)
+        return URL(fileURLWithPath: expanded, relativeTo: base).standardizedFileURL
+    }
+}

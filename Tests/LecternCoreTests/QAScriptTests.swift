@@ -1,0 +1,57 @@
+import Testing
+import LecternCore
+
+struct QAScriptTests {
+    @Test func planExample() throws {
+        let steps = try QAScript.parse("next,next,b,v,shot:s1")
+        #expect(steps == [.key("next"), .key("next"), .key("b"), .key("v"), .shot("s1")])
+    }
+
+    @Test func bareWordsAreKeys() throws {
+        #expect(try QAScript.parse("next,prev,first,last") == [.key("next"), .key("prev"), .key("first"), .key("last")])
+    }
+
+    @Test func keyStepsIncludingNamesAndModifiers() throws {
+        let steps = try QAScript.parse("key:g,key:1,key:2,key:enter,key:shift+right,key:+,key:-,key:esc,key:backspace,key:pgup")
+        #expect(steps == [
+            .key("g"), .key("1"), .key("2"), .key("enter"), .key("shift+right"),
+            .key("+"), .key("-"), .key("esc"), .key("backspace"), .key("pgup"),
+        ])
+    }
+
+    @Test func pageWaitShotState() throws {
+        let steps = try QAScript.parse("page:5,wait:250,shot,shot:x,state,state:y")
+        #expect(steps == [.page(5), .wait(250), .shot(nil), .shot("x"), .state(nil), .state("y")])
+    }
+
+    @Test func focusClickLogicalQuit() throws {
+        let steps = try QAScript.parse("focus:audience,focus:presenter,click:video,nextLogical,prevLogical,quit")
+        #expect(steps == [.focus(.audience), .focus(.presenter), .clickVideo, .nextLogical, .prevLogical, .quit])
+    }
+
+    @Test func whitespaceAndEmptyTokensAreSkipped() throws {
+        #expect(try QAScript.parse(" next , ,page:2,") == [.key("next"), .page(2)])
+        #expect(try QAScript.parse("") == [])
+    }
+
+    @Test func singleCharAndNamedBareKeys() throws {
+        #expect(try QAScript.parse("b,enter,shift+right") == [.key("b"), .key("enter"), .key("shift+right")])
+    }
+
+    @Test func colonKeyViaKeyStep() throws {
+        #expect(try QAScript.parse("key::") == [.key(":")])
+    }
+
+    @Test func errors() {
+        #expect(throws: QAScriptError.unknownStep("frobnicate")) { try QAScript.parse("frobnicate") }
+        #expect(throws: QAScriptError.missingArgument("page")) { try QAScript.parse("page") }
+        #expect(throws: QAScriptError.missingArgument("key")) { try QAScript.parse("key:") }
+        #expect(throws: QAScriptError.badArgument(step: "page", value: "0")) { try QAScript.parse("page:0") }
+        #expect(throws: QAScriptError.badArgument(step: "page", value: "x")) { try QAScript.parse("page:x") }
+        #expect(throws: QAScriptError.badArgument(step: "wait", value: "-1")) { try QAScript.parse("wait:-1") }
+        #expect(throws: QAScriptError.badArgument(step: "focus", value: "x")) { try QAScript.parse("focus:x") }
+        #expect(throws: QAScriptError.badArgument(step: "click", value: "x")) { try QAScript.parse("click:x") }
+        #expect(throws: QAScriptError.badArgument(step: "key", value: "nokey")) { try QAScript.parse("key:nokey") }
+        #expect(throws: QAScriptError.badArgument(step: "shot", value: "../x")) { try QAScript.parse("shot:../x") }
+    }
+}

@@ -1,0 +1,120 @@
+import CoreGraphics
+import Testing
+import LecternCore
+
+struct GeometryTests {
+    private let page = CGSize(width: 453.5, height: 283.5) // 16:10-ish deck page
+
+    private func expectClose(_ a: CGRect, _ b: CGRect, accuracy: CGFloat = 0.001, sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(abs(a.minX - b.minX) < accuracy, sourceLocation: sourceLocation)
+        #expect(abs(a.minY - b.minY) < accuracy, sourceLocation: sourceLocation)
+        #expect(abs(a.width - b.width) < accuracy, sourceLocation: sourceLocation)
+        #expect(abs(a.height - b.height) < accuracy, sourceLocation: sourceLocation)
+    }
+
+    @Test func fitIntoWider16by9View() {
+        // 16:10 content in 1920x1080: height-limited, pillarboxed left/right.
+        let r = Geometry.fitRect(content: CGSize(width: 1600, height: 1000), in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        expectClose(r, CGRect(x: 96, y: 0, width: 1728, height: 1080))
+    }
+
+    @Test func fitInto4by3View() {
+        // 16:10 content in 1024x768: width-limited, letterboxed top/bottom.
+        let r = Geometry.fitRect(content: CGSize(width: 1600, height: 1000), in: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        expectClose(r, CGRect(x: 0, y: 64, width: 1024, height: 640))
+    }
+
+    @Test func fitRealDeckPage() {
+        let r = Geometry.fitRect(content: page, in: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+        #expect(abs(r.height - 1080) < 0.001)
+        #expect(abs(r.width / r.height - page.width / page.height) < 1e-9)
+        #expect(abs(r.midX - 960) < 0.001)
+    }
+
+    @Test func fitExactAspectFillsBounds() {
+        let b = CGRect(x: 0, y: 0, width: 800, height: 500)
+        expectClose(Geometry.fitRect(content: CGSize(width: 1600, height: 1000), in: b), b)
+    }
+
+    @Test func fitRespectsBoundsOrigin() {
+        let r = Geometry.fitRect(content: CGSize(width: 100, height: 100), in: CGRect(x: 10, y: 20, width: 300, height: 100))
+        expectClose(r, CGRect(x: 110, y: 20, width: 100, height: 100))
+    }
+
+    @Test func fitScalesUp() {
+        let r = Geometry.fitRect(content: CGSize(width: 10, height: 5), in: CGRect(x: 0, y: 0, width: 100, height: 100))
+        expectClose(r, CGRect(x: 0, y: 25, width: 100, height: 50))
+    }
+
+    @Test func fitDegenerateInputs() {
+        #expect(Geometry.fitRect(content: .zero, in: CGRect(x: 0, y: 0, width: 10, height: 10)) == .zero)
+        #expect(Geometry.fitRect(content: CGSize(width: 1, height: 1), in: .zero) == .zero)
+        #expect(Geometry.fitRect(content: CGSize(width: -1, height: 1), in: CGRect(x: 0, y: 0, width: 10, height: 10)) == .zero)
+    }
+
+    @Test func rectOnViewBottomLeftOrigin() {
+        let fit = Geometry.fitRect(content: page, in: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        let scale = fit.width / page.width
+        let r = Geometry.rectOnView(
+            pageRect: CGRect(x: 100, y: 50, width: 200, height: 40),
+            pageSize: page,
+            viewFit: fit
+        )
+        expectClose(r, CGRect(x: fit.minX + 100 * scale, y: fit.minY + 50 * scale, width: 200 * scale, height: 40 * scale))
+    }
+
+    @Test func rectOnViewWholePageIsFit() {
+        let fit = CGRect(x: 144, y: 0, width: 1728, height: 1080)
+        let r = Geometry.rectOnView(pageRect: CGRect(origin: .zero, size: page), pageSize: page, viewFit: fit)
+        expectClose(r, fit)
+    }
+
+    @Test func rectOnViewFlipped() {
+        let fit = CGRect(x: 0, y: 0, width: 453.5, height: 283.5) // scale 1
+        // Rect 10 pt above the page bottom, 20 pt tall: in a top-left view its top is at 283.5 - 30.
+        let r = Geometry.rectOnView(
+            pageRect: CGRect(x: 5, y: 10, width: 50, height: 20),
+            pageSize: page,
+            viewFit: fit,
+            flipped: true
+        )
+        expectClose(r, CGRect(x: 5, y: 253.5, width: 50, height: 20))
+    }
+
+    @Test func rectOnViewTopOfPageFlippedIsAtViewTop() {
+        let fit = CGRect(x: 0, y: 100, width: 453.5, height: 283.5)
+        let r = Geometry.rectOnView(
+            pageRect: CGRect(x: 0, y: 263.5, width: 10, height: 20),
+            pageSize: page,
+            viewFit: fit,
+            flipped: true
+        )
+        #expect(abs(r.minY - 100) < 0.001)
+    }
+
+    @Test func rectOnViewZeroPageSize() {
+        #expect(Geometry.rectOnView(pageRect: CGRect(x: 1, y: 1, width: 1, height: 1), pageSize: .zero, viewFit: .zero) == .zero)
+    }
+
+    @Test func pixelSizeRetina() {
+        #expect(Geometry.pixelSize(forViewSize: CGSize(width: 960, height: 600), scale: 2) == CGSize(width: 1920, height: 1200))
+    }
+
+    @Test func pixelSizeRounds() {
+        #expect(Geometry.pixelSize(forViewSize: CGSize(width: 100.4, height: 50.6), scale: 1) == CGSize(width: 100, height: 51))
+    }
+
+    @Test func pixelSizeCapsLongEdgePreservingAspect() {
+        let s = Geometry.pixelSize(forViewSize: CGSize(width: 3840, height: 2400), scale: 2)
+        #expect(s.width == 4096)
+        #expect(s.height == 2560)
+        let tall = Geometry.pixelSize(forViewSize: CGSize(width: 1000, height: 5000), scale: 2, maxLongEdge: 4000)
+        #expect(tall == CGSize(width: 800, height: 4000))
+    }
+
+    @Test func pixelSizeDegenerate() {
+        #expect(Geometry.pixelSize(forViewSize: .zero, scale: 2) == .zero)
+        #expect(Geometry.pixelSize(forViewSize: CGSize(width: 10, height: 10), scale: 0) == .zero)
+        #expect(Geometry.pixelSize(forViewSize: CGSize(width: 0.1, height: 0.1), scale: 1) == CGSize(width: 1, height: 1))
+    }
+}
