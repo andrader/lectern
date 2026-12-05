@@ -96,6 +96,36 @@ struct GeometryTests {
         #expect(Geometry.rectOnView(pageRect: CGRect(x: 1, y: 1, width: 1, height: 1), pageSize: .zero, viewFit: .zero) == .zero)
     }
 
+    @Test func rectOnViewHonoursPageBoxOrigin() {
+        // MediaBox [100 50 500 350]: 400x300 box with a non-zero origin.
+        let bounds = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let fit = CGRect(x: 0, y: 0, width: 800, height: 600) // scale 2
+        // Whole box maps to the whole fit.
+        expectClose(Geometry.rectOnView(pageRect: bounds, pageBounds: bounds, viewFit: fit), fit)
+        // A rect at the box's bottom-left corner lands at the fit's origin.
+        let r = Geometry.rectOnView(pageRect: CGRect(x: 110, y: 60, width: 50, height: 20), pageBounds: bounds, viewFit: fit)
+        expectClose(r, CGRect(x: 20, y: 20, width: 100, height: 40))
+        // Flipped: rect touching the box top sits at the view top.
+        let top = Geometry.rectOnView(
+            pageRect: CGRect(x: 100, y: 330, width: 10, height: 20), pageBounds: bounds, viewFit: fit, flipped: true)
+        #expect(abs(top.minY) < 0.001)
+        // The size-based variant is the zero-origin special case.
+        let a = Geometry.rectOnView(pageRect: CGRect(x: 5, y: 6, width: 7, height: 8), pageSize: page, viewFit: fit)
+        let b = Geometry.rectOnView(
+            pageRect: CGRect(x: 5, y: 6, width: 7, height: 8), pageBounds: CGRect(origin: .zero, size: page), viewFit: fit)
+        expectClose(a, b)
+    }
+
+    @Test func pagePointInvertsRectOnViewWithOrigin() throws {
+        let bounds = CGRect(x: 100, y: 50, width: 400, height: 300)
+        let fit = CGRect(x: 40, y: 10, width: 800, height: 600)
+        let viewRect = Geometry.rectOnView(pageRect: CGRect(x: 200, y: 100, width: 40, height: 30), pageBounds: bounds, viewFit: fit)
+        let p = try #require(Geometry.pagePoint(forViewPoint: CGPoint(x: viewRect.minX, y: viewRect.minY), pageBounds: bounds, viewFit: fit))
+        #expect(abs(p.x - 200) < 0.001 && abs(p.y - 100) < 0.001)
+        #expect(Geometry.pagePoint(forViewPoint: CGPoint(x: 0, y: 0), pageBounds: bounds, viewFit: fit) == nil)
+        #expect(Geometry.pagePoint(forViewPoint: CGPoint(x: 50, y: 50), pageBounds: .zero, viewFit: fit) == nil)
+    }
+
     @Test func pixelSizeRetina() {
         #expect(Geometry.pixelSize(forViewSize: CGSize(width: 960, height: 600), scale: 2) == CGSize(width: 1920, height: 1200))
     }

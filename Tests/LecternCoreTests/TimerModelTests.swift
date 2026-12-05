@@ -88,4 +88,13 @@ struct TimerModelTests {
         #expect(TimerModel.format(-0.5) == "00:00")
         #expect(TimerModel.format(.nan) == "00:00")
     }
+
+    @Test func formattingHugeValuesClampsInsteadOfTrapping() {
+        #expect(TimerModel.format(1e300) == "999:59:59")
+        #expect(TimerModel.format(-1e300) == "-999:59:59")
+        #expect(TimerModel.format(Double.greatestFiniteMagnitude) == "999:59:59")
+        #expect(TimerModel.format(.infinity) == "00:00")
+        #expect(TimerModel.format(-.infinity) == "00:00")
+        #expect(TimerModel.format(Double(Int.max)) == "999:59:59")
+    }
 }

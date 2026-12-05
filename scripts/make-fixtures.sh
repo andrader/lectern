@@ -30,8 +30,8 @@ ffmpeg -nostdin -hide_banner -loglevel error -y \
 # 2. main deck
 typst compile --creation-timestamp "$TS" "$FIX/deck.typ" "$FIX/deck.pdf"
 
-# 3. link-form variants (absolute path injected)
-typst compile --creation-timestamp "$TS" --input "abs=$FIX/assets/demo.mp4" \
+# 3. link-form variants (the absolute form is a fixed placeholder, no machine paths in the PDF)
+typst compile --creation-timestamp "$TS" \
     "$FIX/linkforms/linkforms.typ" "$FIX/linkforms/linkforms.pdf"
 
 # 4. deck.pdfpc is a committed source file; just verify it.

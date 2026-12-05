@@ -94,7 +94,7 @@ struct FixtureTests {
     @Test("linkforms.pdf has one link per form")
     func linkFormsPDF() throws {
         let doc = try #require(PDFDocument(url: TestFixturePaths.linkFormsPDF))
-        #expect(doc.pageCount == 7)
+        #expect(doc.pageCount == 8)
         for i in 0..<doc.pageCount {
             let links = try #require(doc.page(at: i)).annotations.filter { ($0.type ?? "").hasSuffix("Link") }
             #expect(links.count == 1, "page \(i)")

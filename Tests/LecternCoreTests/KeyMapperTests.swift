@@ -107,13 +107,41 @@ struct KeyMapperTests {
         var m = KeyMapper()
         _ = m.handle(ch("g"))
         _ = m.handle(ch("3"))
-        #expect(m.handle(key(KeyCode.rightArrow)) == .none)
-        #expect(m.gotoBuffer == nil)
-        #expect(m.handle(key(KeyCode.rightArrow)) == .next)
-
-        _ = m.handle(ch("g"))
         #expect(m.handle(ch("x")) == .none)
         #expect(m.gotoBuffer == nil)
+        // Letters that would act outside the buffer are swallowed too.
+        _ = m.handle(ch("g"))
+        #expect(m.handle(ch("b")) == .none)
+        #expect(m.gotoBuffer == nil)
+    }
+
+    @Test(arguments: [
+        (124 as UInt16, false, KeyCommand.next), (125, false, .next), (49, false, .next), (121, false, .next),
+        (123, false, .previous), (126, false, .previous), (116, false, .previous),
+        (124, true, .nextLogical), (123, true, .previousLogical),
+        (115, false, .first), (119, false, .last),
+    ])
+    func gotoNavigationKeysCancelAndNavigate(code: UInt16, shift: Bool, expected: KeyCommand) {
+        var m = KeyMapper()
+        _ = m.handle(ch("g"))
+        _ = m.handle(ch("3"))
+        #expect(m.handle(key(code, shift: shift)) == expected)
+        #expect(m.gotoBuffer == nil)
+    }
+
+    @Test func periodIsBlackout() {
+        var m = KeyMapper()
+        #expect(m.handle(ch(".")) == .toggleBlackout)
+    }
+
+    @Test func notesSizeKeysFollowTheLayoutNotTheKeyCode() {
+        var m = KeyMapper()
+        // A layout where key code 24 / 27 produce other characters must not change the notes size.
+        #expect(m.handle(key(24, "´")) == .none)
+        #expect(m.handle(key(27, "ß")) == .none)
+        // And "+" / "-" on another key code (e.g. the German "+" key) work.
+        #expect(m.handle(key(30, "+")) == .notesLarger)
+        #expect(m.handle(key(44, "-")) == .notesSmaller)
     }
 
     @Test func gotoBufferIsBounded() {

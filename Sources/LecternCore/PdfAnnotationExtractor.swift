@@ -1,7 +1,8 @@
 import Foundation
 import PDFKit
 
-/// Reads data out of a `PDFDocument`. PDFKit objects are not thread-safe: call on the main thread only.
+/// Reads data out of a `PDFDocument`. PDFKit objects are not thread-safe: main actor only.
+@MainActor
 public enum PdfAnnotationExtractor {
     /// Text of Text annotations (and of the parents of Popup annotations) per 0-based page,
     /// ordered top to bottom (then left to right) and joined by a blank line. Pages without notes are absent.

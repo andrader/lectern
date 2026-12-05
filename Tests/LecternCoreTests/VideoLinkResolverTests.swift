@@ -120,6 +120,32 @@ struct VideoLinkResolverTests {
         #expect(b.lastPathComponent == "demo.mp4")
     }
 
+    @Test("bare relative path with # or ? in the file name: whole string first, stripped as fallback")
+    func hashInBareFileName() throws {
+        let whole = "/Users/me/talks/deck/clips/take#2.mp4"
+        // The file named "take#2.mp4" exists: use it.
+        let (a, ea) = try #require(video("clips/take#2.mp4", exists: { $0.path == whole }))
+        #expect(a.path == whole && ea)
+        // A "#t=5" suffix makes the whole string a non-video name, so the stripped path is used.
+        let stripped = "/Users/me/talks/deck/clips/take.mp4"
+        let (b, eb) = try #require(video("clips/take.mp4#t=5", exists: { $0.path == stripped }))
+        #expect(b.path == stripped && eb)
+        // Nothing exists: the whole string is still reported (missing), not the extension-less stripped form.
+        let (c, ec) = try #require(video("clips/a?b.mp4", exists: { _ in false }))
+        #expect(c.path == "/Users/me/talks/deck/clips/a?b.mp4" && !ec)
+        // "?x=1" query on a bare path: the stripped file exists.
+        let (d, ed) = try #require(video("clips/a.mp4?x=1", exists: { $0.path.hasSuffix("/a.mp4") }))
+        #expect(d.lastPathComponent == "a.mp4" && ed)
+    }
+
+    @Test("file: URIs always drop the fragment and query")
+    func fileSchemeStillStrips() throws {
+        let (url, _) = try #require(video("file:clips/take.mp4#t=5"))
+        #expect(url.lastPathComponent == "take.mp4")
+        let (url2, _) = try #require(video("file:///a/b.mp4?x=1"))
+        #expect(url2.path == "/a/b.mp4")
+    }
+
     @Test("surrounding whitespace is trimmed")
     func whitespace() throws {
         _ = try #require(video("  assets/demo.mp4\n"))

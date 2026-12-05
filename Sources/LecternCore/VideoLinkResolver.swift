@@ -70,6 +70,7 @@ public enum VideoLinkResolver {
         guard !trimmed.isEmpty else { return .notVideo }
 
         var rest = trimmed
+        let hasScheme = schemePrefix(of: trimmed) != nil
         if let scheme = schemePrefix(of: trimmed) {
             guard scheme.lowercased() == "file" else { return .unsupportedScheme }
             rest = String(trimmed.dropFirst(scheme.count + 1))
@@ -83,22 +84,29 @@ public enum VideoLinkResolver {
             }
         }
 
-        // Drop fragment and query (e.g. "#t=5").
+        // In a URI (file: scheme) `#` and `?` start the fragment / query, so they are always dropped (e.g. "#t=5").
+        // A bare relative path may legitimately contain them (`demo#1.mp4`): try the whole string first and
+        // fall back to the stripped one.
+        var candidates = [rest]
         if let cut = rest.firstIndex(where: { $0 == "#" || $0 == "?" }) {
-            rest = String(rest[rest.startIndex..<cut])
+            let stripped = String(rest[rest.startIndex..<cut])
+            candidates = hasScheme ? [stripped] : [rest, stripped]
         }
-        guard !rest.isEmpty else { return .notVideo }
 
-        let decoded = rest.removingPercentEncoding ?? rest
-        let url = fileURL(forPath: decoded, pdfURL: pdfURL)
-        let ext = url.pathExtension.lowercased()
-        if playableExtensions.contains(ext) {
-            return .video(url, exists: fileExists(url))
+        var firstRecognised: ResolvedTarget?
+        for candidate in candidates where !candidate.isEmpty {
+            let decoded = candidate.removingPercentEncoding ?? candidate
+            let url = fileURL(forPath: decoded, pdfURL: pdfURL)
+            let ext = url.pathExtension.lowercased()
+            if playableExtensions.contains(ext) {
+                let exists = fileExists(url)
+                if exists { return .video(url, exists: true) }
+                firstRecognised = firstRecognised ?? .video(url, exists: false)
+            } else if unsupportedExtensions.contains(ext) {
+                firstRecognised = firstRecognised ?? .unsupportedVideo(url)
+            }
         }
-        if unsupportedExtensions.contains(ext) {
-            return .unsupportedVideo(url)
-        }
-        return .notVideo
+        return firstRecognised ?? .notVideo
     }
 
     /// Returns the URI scheme (without the colon) if `string` starts with one.

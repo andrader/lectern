@@ -49,7 +49,7 @@ final class Deck {
             pdfpc: sidecar,
             pdfLabels: PdfAnnotationExtractor.pdfPageLabels(from: document)
         )
-        let overlays = (0..<count).map { sidecar?.pages[$0]?.overlay ?? 0 }
+        let overlays = PdfpcDocument.derivedOverlays(of: sidecar, pageCount: count)
         let hidden = (0..<count).map { sidecar?.pages[$0]?.hidden ?? false }
         overlayMap = OverlayMap(overlays: overlays, hidden: hidden)
         notes = NotesProvider.make(

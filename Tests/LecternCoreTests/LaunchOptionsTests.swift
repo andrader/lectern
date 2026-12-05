@@ -77,6 +77,14 @@ struct LaunchOptionsTests {
         #expect(LaunchOptions.versionString.contains(LecternVersion.current))
     }
 
+    @Test func helpWinsOverOtherErrors() throws {
+        #expect(try LaunchOptions.parse(["--bogus", "--help"]).showHelp)
+        #expect(try LaunchOptions.parse(["--help", "--bogus"]).showHelp)
+        #expect(try LaunchOptions.parse(["a.pdf", "b.pdf", "-h"]).showHelp)
+        #expect(try LaunchOptions.parse(["--page", "0", "--help"]).showHelp)
+        #expect(throws: LaunchError.unknownFlag("--bogus")) { try LaunchOptions.parse(["--bogus"]) }
+    }
+
     @Test func usageHidesQAFlags() {
         #expect(!LaunchOptions.usage.contains("qa-"))
         #expect(LaunchOptions.usage.contains("--windowed"))

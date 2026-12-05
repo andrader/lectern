@@ -59,7 +59,21 @@ public struct LaunchOptions: Equatable, Sendable {
     ///
     /// Ignores `-psn_*` and AppKit `-NS*` / `-Apple*` flags (and their value). Unknown `-`/`--` flags throw.
     /// A second positional argument throws `.unexpectedArgument`. No PDF argument is valid (`pdfPath == nil`).
+    ///
+    /// `--help` / `-h` anywhere wins over every other error: the result is then `showHelp == true`
+    /// (other flags may be unparsed), never a thrown error.
     public static func parse(_ args: [String]) throws(LaunchError) -> LaunchOptions {
+        do {
+            return try parseStrict(args)
+        } catch {
+            if args.contains("--help") || args.contains("-h") {
+                return LaunchOptions(showHelp: true)
+            }
+            throw error
+        }
+    }
+
+    private static func parseStrict(_ args: [String]) throws(LaunchError) -> LaunchOptions {
         var options = LaunchOptions()
         var qaQuitFlag = false
         var index = 0

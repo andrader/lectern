@@ -32,7 +32,7 @@ import Testing
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("lectern-annot-\(UUID().uuidString).pdf")
         #expect(doc.write(to: url))
         let reopened = try #require(PDFDocument(url: url))
-        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        try FileManager.default.removeItem(at: url)
         return reopened
     }
 

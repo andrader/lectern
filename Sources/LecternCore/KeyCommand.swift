@@ -158,6 +158,7 @@ public struct KeyInput: Equatable, Sendable {
 ///
 /// Go-to: `g` opens the buffer (`gotoBuffer == ""`); digits append (max 9); Backspace deletes;
 /// Return/Enter commits (`.gotoPage`), or just closes when the buffer is empty; Esc cancels (does not quit);
+/// navigation keys (arrows, Page Up/Down, Space, Home/End) cancel the buffer and perform their navigation;
 /// any other key cancels and is swallowed (returns `.none`). Keys with Command/Control/Option return `.none`
 /// and leave the buffer untouched, so menus can handle them.
 public struct KeyMapper: Equatable, Sendable {
@@ -186,12 +187,14 @@ public struct KeyMapper: Equatable, Sendable {
             return command
         }
 
+        // Only the keypad has fixed key codes; "+", "=" and "-" on the main block move between keyboard
+        // layouts, so those are matched by the characters the layout produces.
         switch input.keyCode {
         case KeyCode.escape:
             return .quit
-        case KeyCode.equals, KeyCode.keypadPlus:
+        case KeyCode.keypadPlus:
             return .notesLarger
-        case KeyCode.minus, KeyCode.keypadMinus:
+        case KeyCode.keypadMinus:
             return .notesSmaller
         default:
             break
@@ -202,7 +205,7 @@ public struct KeyMapper: Equatable, Sendable {
             gotoBuffer = ""
             return .none
         case "s": return .swapScreens
-        case "b": return .toggleBlackout
+        case "b", ".": return .toggleBlackout  // "." is the black-screen key of most clickers
         case "f": return .toggleFullscreen
         case "p": return .toggleTimer
         case "v": return .toggleVideo
@@ -246,6 +249,11 @@ public struct KeyMapper: Equatable, Sendable {
             return .none
         default:
             break
+        }
+        // Navigation keys close the buffer and still navigate (a clicker must never be swallowed).
+        if let command = Self.navigation(for: input) {
+            gotoBuffer = nil
+            return command
         }
         if input.characters.count == 1,
            let scalar = input.characters.unicodeScalars.first,

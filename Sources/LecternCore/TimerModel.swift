@@ -54,11 +54,15 @@ public struct TimerModel: Equatable, Sendable {
         return accumulated + max(0, now.timeIntervalSince(since))
     }
 
+    /// Largest displayed magnitude: 999:59:59.
+    public static let maxDisplayedSeconds = 999 * 3600 + 59 * 60 + 59
+
     /// `MM:SS` below one hour, `H:MM:SS` from one hour. Fractions are truncated; negative values get a `-` prefix.
+    /// Magnitudes beyond `maxDisplayedSeconds` are clamped; NaN and infinities give `00:00`.
     public static func format(_ interval: TimeInterval) -> String {
         guard interval.isFinite else { return "00:00" }
         let negative = interval <= -1
-        let total = Int(abs(interval).rounded(.down))
+        let total = Int(min(abs(interval).rounded(.down), Double(maxDisplayedSeconds)))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
         let seconds = total % 60

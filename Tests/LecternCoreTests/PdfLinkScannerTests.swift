@@ -78,20 +78,23 @@ struct PdfLinkScannerTests {
         let url = TestFixturePaths.linkFormsPDF
         let doc = try document(url)
         let raws = PdfLinkScanner.rawLinks(from: doc, pdfURL: url)
-        #expect(raws.count == 7)
+        #expect(raws.count == 8)
         let byPage = Dictionary(uniqueKeysWithValues: raws.map { ($0.page, $0.target) })
         #expect(byPage[0] == "assets/demo.mp4")
         #expect(byPage[1] == "file:assets/demo.mp4")
-        #expect(try #require(byPage[2]).hasPrefix("file:///"))
-        #expect(try #require(byPage[2]).hasSuffix("/TestFixtures/assets/demo.mp4"))
+        #expect(byPage[2] == "file:///nonexistent/lectern/demo.mp4")
         #expect(byPage[3] == "./assets/demo.mp4")
         #expect(byPage[4] == "assets/my%20demo.mp4")
         #expect(byPage[5] == "../assets/demo.mp4")
         #expect(byPage[6] == "https://example.com/demo.mp4")
+        // Literal space stays literal (one link, not a PDFKit "%20" twin).
+        #expect(byPage[7] == "assets/my demo.mp4")
 
         let links = PdfLinkScanner.videoLinks(from: doc, pdfURL: url)
-        // https is ignored; the other six are videos.
-        #expect(Set(links.keys) == [0, 1, 2, 3, 4, 5])
+        // https is ignored; the other seven are videos, one link per page.
+        #expect(Set(links.keys) == [0, 1, 2, 3, 4, 5, 7])
+        #expect(links.values.allSatisfy { $0.count == 1 })
+        #expect(links[7]?.first?.url.lastPathComponent == "my demo.mp4")
         let demo = TestFixturePaths.demoVideo.standardizedFileURL
         // Relative forms resolve against TestFixtures/linkforms/ (the PDF's directory).
         let linkformsDir = url.deletingLastPathComponent()
@@ -103,9 +106,26 @@ struct PdfLinkScannerTests {
         // ../assets/demo.mp4 from TestFixtures/linkforms/ is the real fixture video.
         #expect(links[5]?.first?.url.standardizedFileURL == demo)
         #expect(links[5]?.first?.exists == true)
-        // The absolute form points at the machine that generated the PDF, so only its shape is checked.
-        #expect(links[2]?.first?.url.lastPathComponent == "demo.mp4")
-        #expect(links[2]?.first?.url.path.hasPrefix("/") == true)
+        // The absolute form is a fixed placeholder that does not exist.
+        #expect(links[2]?.first?.url.path == "/nonexistent/lectern/demo.mp4")
+        #expect(links[2]?.first?.exists == false)
+    }
+
+    @Test("pdfURL-only entry points work off the main actor's PDFDocument")
+    func pdfURLOnlyAPI() {
+        let url = TestFixturePaths.deckPDF
+        #expect(PdfLinkScanner.rawLinks(pdfURL: url).count == 2)
+        #expect(Set(PdfLinkScanner.videoLinks(pdfURL: url).keys) == [6, 7])
+        #expect(PdfLinkScanner.rawLinks(pdfURL: url.appendingPathExtension("nope")).isEmpty)
+    }
+
+    @Test("a space in a hand-built URI path is reported once, literally")
+    func spaceInURIIsNotDuplicated() throws {
+        let pdfURL = try writeTemporaryPDF(makePDF(annotations: [
+            "<< /Type /Annot /Subtype /Link /Rect [10 20 110 70] /A << /S /URI /URI (assets/my demo.mp4) >> >>",
+        ]))
+        let raws = PdfLinkScanner.rawLinks(pdfURL: pdfURL)
+        #expect(raws.map(\.target) == ["assets/my demo.mp4"])
     }
 
     @Test("PDF without links yields no video links")

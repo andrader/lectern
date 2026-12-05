@@ -139,6 +139,28 @@ public struct PdfpcDocument: Equatable, Sendable {
 
     public func page(at index: Int) -> PdfpcPage? { pages[index] }
 
+    /// Effective overlay (build step) index per page, the single source for `OverlayMap` and `NotesProvider`.
+    ///
+    /// Touying/typst emit `overlay: 0` for every page and mark build pages only by repeating the label, so
+    /// (following pdfpc's own rule) a page whose non-empty pdfpc label equals the previous page's label gets
+    /// `max(pdfpc.overlay, previous + 1)`. Without a sidecar every page is `0` (its own logical slide).
+    public static func derivedOverlays(of document: PdfpcDocument?, pageCount: Int) -> [Int] {
+        var overlays = [Int](repeating: 0, count: max(0, pageCount))
+        guard let document else { return overlays }
+        for index in overlays.indices {
+            let declared = document.pages[index]?.overlay ?? 0
+            var value = declared
+            if index > 0,
+                let label = document.pages[index]?.label, !label.isEmpty,
+                label == document.pages[index - 1]?.label
+            {
+                value = max(declared, overlays[index - 1] + 1)
+            }
+            overlays[index] = value
+        }
+        return overlays
+    }
+
     // MARK: - Tolerant value helpers
 
     private static func isBool(_ value: Any?) -> Bool {

@@ -25,17 +25,27 @@ import Testing
         #expect(doc.pages[52]?.hidden == false)
     }
 
-    @Test func loadsRealFileIfPresent() throws {
-        let url = URL(fileURLWithPath: "/Users/rubens/projects/masters/thesis/defense/main.pdfpc")
-        guard FileManager.default.isReadableFile(atPath: url.path) else { return }
-        let doc = try #require(PdfpcDocument.parse(data: try Data(contentsOf: url)))
+    /// The real deck's PDF; override with the `LECTERN_REAL_DECK` environment variable.
+    static let realDeckPDF = ProcessInfo.processInfo.environment["LECTERN_REAL_DECK"]
+        ?? "/Users/rubens/projects/masters/thesis/defense/main.pdf"
+    static var realDeckSidecar: String { PdfpcDocument.sidecarURL(forPDF: URL(fileURLWithPath: realDeckPDF)).path }
+
+    /// Skipped (reported as skipped, not silently passed) when the real deck is not on this machine.
+    @Test(.enabled(if: FileManager.default.isReadableFile(atPath: PdfpcDocumentTests.realDeckSidecar)))
+    func loadsRealFileIfPresent() throws {
+        let url = URL(fileURLWithPath: Self.realDeckSidecar)
+        let data = try Data(contentsOf: url)
+        #expect(data.count > 1000)
+        let doc = try #require(PdfpcDocument.parse(data: data))
         #expect(doc.pages.count == 100)
         #expect(doc.pages[10]?.note?.hasPrefix("Why replace the log-likelihood") == true)
         #expect(doc.pages[51]?.label == "52")
         #expect(doc.pages[52]?.label == "52")
-        let pdf = URL(fileURLWithPath: "/Users/rubens/projects/masters/thesis/defense/main.pdf")
-        #expect(PdfpcDocument.sidecarURL(forPDF: pdf) == url)
+        let pdf = URL(fileURLWithPath: Self.realDeckPDF)
         #expect(PdfpcDocument.load(forPDF: pdf)?.pages.count == 100)
+        let overlays = PdfpcDocument.derivedOverlays(of: doc, pageCount: 100)
+        #expect(overlays[51] == 0)
+        #expect(overlays[52] >= 1)
     }
 
     @Test func toleratesBOMAndTrailingNewline() {
@@ -141,6 +151,58 @@ import Testing
         #expect(PdfpcDocument.load(forPDF: pdf) == nil)
         try Data(Self.realShaped.utf8).write(to: side)
         #expect(PdfpcDocument.load(forPDF: pdf)?.pages.count == 5)
-        try FileManager.default.trashItem(at: dir, resultingItemURL: nil)
+        try FileManager.default.removeItem(at: dir)
+    }
+
+    // MARK: - Derived overlays (S1)
+
+    /// Real Touying shape: overlay 0 everywhere, build pages marked only by a repeated label (idx 51 and 52 both "52").
+    private static func touyingShaped() -> PdfpcDocument {
+        var doc = PdfpcDocument()
+        for idx in 49...54 {
+            let label = idx == 52 ? "52" : String(idx + 1)
+            doc.pages[idx] = PdfpcPage(idx: idx, label: label, overlay: 0)
+        }
+        return doc
+    }
+
+    @Test func repeatedLabelMarksOverlayPage() {
+        let overlays = PdfpcDocument.derivedOverlays(of: Self.touyingShaped(), pageCount: 55)
+        #expect(overlays.count == 55)
+        #expect(overlays[50] == 0)
+        #expect(overlays[51] == 0)
+        #expect(overlays[52] == 1)
+        #expect(overlays[53] == 0)
+        #expect(overlays.filter { $0 > 0 }.count == 1)
+    }
+
+    @Test func derivedOverlaysFeedOverlayMapAndNotes() {
+        var doc = Self.touyingShaped()
+        doc.pages[51]?.note = "note for 52"
+        let overlays = PdfpcDocument.derivedOverlays(of: doc, pageCount: 55)
+        let map = OverlayMap(overlays: overlays)
+        #expect(map.nextLogical(after: 50) == 51)
+        #expect(map.logicalSlideStart(of: 52) == 51)
+        #expect(map.previousLogical(before: 52) == 50)
+        #expect(map.nextLogical(after: 51) == 53)
+        let notes = NotesProvider.make(pdfpc: doc, annotationNotes: [:], overlays: overlays)
+        #expect(notes.note(forPage: 52) == "note for 52")
+    }
+
+    @Test func runOfRepeatedLabelsCountsUpAndDeclaredOverlayWins() {
+        var doc = PdfpcDocument()
+        let labels = ["1", "2", "2", "2", "3", "3", ""]
+        for (i, l) in labels.enumerated() { doc.pages[i] = PdfpcPage(idx: i, label: l, overlay: 0) }
+        doc.pages[5]?.overlay = 4
+        #expect(PdfpcDocument.derivedOverlays(of: doc, pageCount: 7) == [0, 0, 1, 2, 0, 4, 0])
+    }
+
+    @Test func emptyLabelsAndMissingSidecarGiveZeros() {
+        var doc = PdfpcDocument()
+        doc.pages[0] = PdfpcPage(idx: 0, label: "")
+        doc.pages[1] = PdfpcPage(idx: 1, label: "")
+        #expect(PdfpcDocument.derivedOverlays(of: doc, pageCount: 3) == [0, 0, 0])
+        #expect(PdfpcDocument.derivedOverlays(of: nil, pageCount: 3) == [0, 0, 0])
+        #expect(PdfpcDocument.derivedOverlays(of: nil, pageCount: 0).isEmpty)
     }
 }

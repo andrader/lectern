@@ -85,22 +85,13 @@ final class SlideView: NSView {
     /// Converts a rect in absolute page space (e.g. a link annotation's bounds) into view coordinates.
     func rectOnView(forPageRect rect: CGRect) -> CGRect {
         guard let box = pageBox else { return .zero }
-        return Geometry.rectOnView(
-            pageRect: rect.offsetBy(dx: -box.minX, dy: -box.minY),
-            pageSize: box.size,
-            viewFit: fitRect
-        )
+        return Geometry.rectOnView(pageRect: rect, pageBounds: box, viewFit: fitRect)
     }
 
     /// Converts a view point into absolute page space; nil outside the slide.
     func pagePoint(forViewPoint point: CGPoint) -> CGPoint? {
         guard let box = pageBox else { return nil }
-        let fit = fitRect
-        guard fit.width > 0, fit.height > 0, fit.contains(point) else { return nil }
-        return CGPoint(
-            x: box.minX + (point.x - fit.minX) / fit.width * box.width,
-            y: box.minY + (point.y - fit.minY) / fit.height * box.height
-        )
+        return Geometry.pagePoint(forViewPoint: point, pageBounds: box, viewFit: fitRect)
     }
 
     private func withoutActions(_ body: () -> Void) {
