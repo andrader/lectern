@@ -113,7 +113,7 @@ final class PresentationController {
     }
 
     /// Wiring point for video playback, e.g. `videoController = VideoOverlayController(controller: self)`.
-    private func installVideoController() {}
+    private func installVideoController() { videoController = VideoOverlayController(controller: self) }
 
     func shutdown() {
         videoController?.stop()

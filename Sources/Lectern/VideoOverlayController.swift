@@ -1,0 +1,302 @@
+import AVFoundation
+import AppKit
+import LecternCore
+
+/// Inline video playback over a link rect, in both windows.
+///
+/// One `AVPlayer` feeds two `AVPlayerLayer`s: one inside the audience slide view's `overlayLayer`, one inside
+/// the presenter's current-slide `overlayLayer`. A single player has a single audio output, so the audience
+/// hears the sound and the presenter view is silent by construction. Blackout needs no special handling:
+/// `SlideView.blackedOut` hides its whole `overlayLayer` (the audio keeps playing).
+///
+/// Failures (missing file, unplayable item) never crash: the presenter shows a small badge over the link rect
+/// and the audience shows nothing.
+@MainActor
+final class VideoOverlayController: VideoControlling, PresentationObserver {
+    /// One window's view of the video: a black rect holding the player layer.
+    private final class Surface {
+        let view: SlideView
+        let container = CALayer()
+        let playerLayer = AVPlayerLayer()
+
+        init(view: SlideView) {
+            self.view = view
+            container.backgroundColor = NSColor.black.cgColor
+            container.masksToBounds = true
+            playerLayer.videoGravity = .resizeAspect
+            playerLayer.backgroundColor = NSColor.black.cgColor
+            container.addSublayer(playerLayer)
+        }
+    }
+
+    private final class Hint {
+        let link: VideoLink
+        let layer = CALayer()
+        let label = CATextLayer()
+
+        init(link: VideoLink) {
+            self.link = link
+            layer.borderColor = NSColor.white.withAlphaComponent(0.55).cgColor
+            layer.borderWidth = 1.5
+            layer.cornerRadius = 3
+            label.string = "\u{25B6} v"
+            label.fontSize = 12
+            label.foregroundColor = NSColor.white.cgColor
+            label.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+            label.alignmentMode = .center
+            label.cornerRadius = 3
+            layer.addSublayer(label)
+        }
+    }
+
+    private unowned let controller: PresentationController
+    private var surfaces: [Surface] = []
+    private var hints: [Hint] = []
+    private var badge: CATextLayer?
+    private var badgeLink: VideoLink?
+
+    private var link: VideoLink?
+    private var player: AVPlayer?
+    private var item: AVPlayerItem?
+    private var statusObservation: NSKeyValueObservation?
+    private var endObserver: NSObjectProtocol?
+    private var ended = false
+    private var lastError: String?
+    private var missing = false
+
+    init(controller: PresentationController) {
+        self.controller = controller
+        controller.addObserver(self)
+        let views = [controller.audience.slideView, controller.presenter.currentView]
+        for view in views {
+            view.onLayout = { [weak self] in self?.layoutAll() }
+        }
+    }
+
+    private var audienceView: SlideView { controller.audience.slideView }
+    private var presenterView: SlideView { controller.presenter.currentView }
+    private var currentPage: Int { controller.navigator.current }
+
+    // MARK: - VideoControlling
+
+    func toggle() {
+        if link != nil || badge != nil {
+            stop()
+            return
+        }
+        guard let first = controller.deck.videoLinks(at: currentPage).first else { return }
+        start(first)
+    }
+
+    func stop() {
+        teardownPlayback()
+        removeBadge()
+        lastError = nil
+        missing = false
+    }
+
+    func handleClick(pageIndex: Int, pointInPage: CGPoint) -> Bool {
+        guard pageIndex == currentPage,
+            let hit = controller.deck.videoLinks(at: pageIndex).first(where: { $0.rectInPage.contains(pointInPage) })
+        else { return false }
+        if let active = link, active == hit, let player {
+            if player.rate > 0 {
+                player.pause()
+            } else {
+                if ended {
+                    ended = false
+                    player.seek(to: .zero)
+                }
+                player.play()
+            }
+            return true
+        }
+        stop()
+        start(hit)
+        return true
+    }
+
+    var qaState: [String: Any] {
+        var state: [String: Any] = [
+            "active": link != nil,
+            "playing": (player?.rate ?? 0) > 0,
+            "rate": Double(player?.rate ?? 0),
+            "missing": missing,
+            "layers": surfaces.filter { $0.container.superlayer != nil }.count,
+            "error": lastError.map { $0 as Any } ?? NSNull(),
+        ]
+        state["currentTime"] = finite(player?.currentTime().seconds).map { $0 as Any } ?? NSNull()
+        state["duration"] = finite(item?.duration.seconds).map { $0 as Any } ?? NSNull()
+        state["url"] = (link?.url ?? badgeLink?.url).map { $0.path as Any } ?? NSNull()
+        state["audienceLayerFrame"] = frameArray(surface(for: audienceView))
+        state["presenterLayerFrame"] = frameArray(surface(for: presenterView))
+        return state
+    }
+
+    // MARK: - PresentationObserver
+
+    func presentationDidChange(_ state: PresentationState, change: PresentationChange) {
+        if change.contains(.page) || change == .all { refreshHints() }
+    }
+
+    // MARK: - Playback
+
+    private func start(_ target: VideoLink) {
+        let ext = target.url.pathExtension.lowercased()
+        guard target.exists, VideoLinkResolver.playableExtensions.contains(ext) else {
+            Log.app.warning("Video missing or unsupported: \(target.url.path)")
+            missing = true
+            lastError = target.exists ? "unsupported" : "missing"
+            showBadge("Video missing: \(target.url.lastPathComponent)", for: target)
+            return
+        }
+        let item = AVPlayerItem(url: target.url)
+        let player = AVPlayer(playerItem: item)
+        player.actionAtItemEnd = .pause  // stay on the last frame
+        self.item = item
+        self.player = player
+        link = target
+        ended = false
+        lastError = nil
+        missing = false
+
+        statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
+            let failed = observed.status == .failed
+            let message = observed.error?.localizedDescription ?? "unknown error"
+            guard failed else { return }
+            Task { @MainActor [weak self] in self?.playbackFailed(message) }
+        }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ended = true }
+        }
+
+        surfaces = [Surface(view: audienceView), Surface(view: presenterView)]
+        for surface in surfaces {
+            surface.playerLayer.player = player
+            surface.view.overlayLayer.addSublayer(surface.container)
+        }
+        layoutAll()
+        player.play()
+    }
+
+    private func playbackFailed(_ message: String) {
+        guard let failedLink = link else { return }
+        Log.app.warning("Video failed: \(failedLink.url.path): \(message)")
+        teardownPlayback()
+        lastError = message
+        showBadge("Video failed: \(failedLink.url.lastPathComponent)", for: failedLink)
+    }
+
+    private func teardownPlayback() {
+        player?.pause()
+        statusObservation?.invalidate()
+        statusObservation = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        for surface in surfaces {
+            surface.playerLayer.player = nil
+            surface.container.removeFromSuperlayer()
+        }
+        surfaces = []
+        player?.replaceCurrentItem(with: nil)
+        player = nil
+        item = nil
+        link = nil
+        ended = false
+    }
+
+    // MARK: - Layers
+
+    private func withoutActions(_ body: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body()
+        CATransaction.commit()
+    }
+
+    private func surface(for view: SlideView) -> Surface? {
+        surfaces.first { $0.view === view }
+    }
+
+    private func frameArray(_ surface: Surface?) -> Any {
+        guard let surface, surface.container.superlayer != nil else { return NSNull() }
+        let f = surface.container.frame
+        return [f.minX, f.minY, f.width, f.height].map { Double($0) }
+    }
+
+    private func finite(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return value
+    }
+
+    private func layoutAll() {
+        withoutActions {
+            if let link {
+                for surface in surfaces {
+                    surface.container.frame = surface.view.rectOnView(forPageRect: link.rectInPage)
+                    surface.playerLayer.frame = surface.container.bounds
+                    surface.playerLayer.contentsScale = surface.view.window?.backingScaleFactor ?? 2
+                }
+            }
+            let scale = presenterView.window?.backingScaleFactor ?? 2
+            for hint in hints {
+                let rect = presenterView.rectOnView(forPageRect: hint.link.rectInPage)
+                hint.layer.frame = rect
+                hint.label.contentsScale = scale
+                hint.label.frame = CGRect(x: 4, y: max(0, rect.height - 18), width: 38, height: 15)
+            }
+            if let badge, let badgeLink {
+                placeBadge(badge, for: badgeLink)
+            }
+        }
+    }
+
+    /// Rebuilds the presenter-only "playable" markers for the current page.
+    private func refreshHints() {
+        for hint in hints { hint.layer.removeFromSuperlayer() }
+        hints = controller.deck.videoLinks(at: currentPage).map { Hint(link: $0) }
+        withoutActions {
+            for hint in hints {
+                if let container = surface(for: presenterView)?.container {
+                    presenterView.overlayLayer.insertSublayer(hint.layer, below: container)
+                } else {
+                    presenterView.overlayLayer.addSublayer(hint.layer)
+                }
+            }
+        }
+        layoutAll()
+    }
+
+    private func showBadge(_ text: String, for target: VideoLink) {
+        removeBadge()
+        let layer = CATextLayer()
+        layer.string = text
+        layer.fontSize = 13
+        layer.foregroundColor = NSColor.white.cgColor
+        layer.backgroundColor = NSColor.black.withAlphaComponent(0.8).cgColor
+        layer.alignmentMode = .center
+        layer.truncationMode = .end
+        layer.cornerRadius = 4
+        layer.contentsScale = presenterView.window?.backingScaleFactor ?? 2
+        badge = layer
+        badgeLink = target
+        withoutActions {
+            presenterView.overlayLayer.addSublayer(layer)
+            placeBadge(layer, for: target)
+        }
+    }
+
+    private func placeBadge(_ layer: CATextLayer, for target: VideoLink) {
+        let rect = presenterView.rectOnView(forPageRect: target.rectInPage)
+        let width = min(max(rect.width, 220), presenterView.bounds.width)
+        layer.frame = CGRect(x: rect.midX - width / 2, y: rect.midY - 11, width: width, height: 22)
+    }
+
+    private func removeBadge() {
+        badge?.removeFromSuperlayer()
+        badge = nil
+        badgeLink = nil
+    }
+}
