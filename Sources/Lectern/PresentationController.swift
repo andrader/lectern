@@ -1,8 +1,7 @@
 import AppKit
 import LecternCore
 
-/// Hook for video playback (added later as `VideoOverlayController`). Wire it by assigning
-/// `PresentationController.videoController` in `installVideoController()`.
+/// Video playback, implemented by `VideoOverlayController` (`PresentationController.videoController`).
 ///
 /// - `toggle()`: start/stop the video of the current page (`v` key); no-op when the page has none.
 /// - `stop()`: stop and hide any video; called on every page change.
@@ -32,8 +31,7 @@ struct PresentationChange: OptionSet, Sendable {
     static let timer = PresentationChange(rawValue: 1 << 2)
     static let notesFont = PresentationChange(rawValue: 1 << 3)
     static let goto = PresentationChange(rawValue: 1 << 4)
-    static let screens = PresentationChange(rawValue: 1 << 5)
-    static let all: PresentationChange = [.page, .blackout, .timer, .notesFont, .goto, .screens]
+    static let all: PresentationChange = [.page, .blackout, .timer, .notesFont, .goto]
 }
 
 struct PresentationState: Equatable {
@@ -81,8 +79,7 @@ final class PresentationController {
     private(set) var presenter: PresenterWindowController!
     private(set) var screens: ScreenManager!
 
-    /// Video hook; see `VideoControlling`.
-    var videoController: VideoControlling?
+    private(set) var videoController: VideoControlling?
 
     private struct WeakObserver {
         weak var value: (any PresentationObserver)?
@@ -115,16 +112,13 @@ final class PresentationController {
         screens = ScreenManager(controller: self, audience: audience, presenter: presenter, windowed: windowed)
         addObserver(audience)
         addObserver(presenter)
-        installVideoController()
+        videoController = VideoOverlayController(controller: self)
         updatePrefetch()
         screens.apply(initial: true)
         audience.window.orderFront(nil)
         presenter.window.makeKeyAndOrderFront(nil)
         notify(.all)
     }
-
-    /// Wiring point for video playback, e.g. `videoController = VideoOverlayController(controller: self)`.
-    private func installVideoController() { videoController = VideoOverlayController(controller: self) }
 
     func shutdown() {
         videoController?.stop()
@@ -235,7 +229,6 @@ final class PresentationController {
             notify(.blackout)
         case .toggleFullscreen:
             screens.toggleFullscreen()
-            notify(.screens)
         case .toggleTimer:
             timer.toggle(at: Date())
             notify(.timer)

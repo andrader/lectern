@@ -1,6 +1,14 @@
 import AppKit
 import LecternCore
 
+/// Runs `body` with implicit Core Animation actions disabled (layer frame changes must not animate).
+func withoutActions(_ body: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    body()
+    CATransaction.commit()
+}
+
 /// Layer-backed view showing one page, aspect-fitted on black.
 ///
 /// Rendering: the pixel size is `bounds * backingScaleFactor`; the matching image comes from the
@@ -112,13 +120,6 @@ final class SlideView: NSView {
     func pagePoint(forViewPoint point: CGPoint) -> CGPoint? {
         guard let geometry = pageGeometry else { return nil }
         return Geometry.pagePoint(forViewPoint: point, geometry: geometry, viewFit: fitRect)
-    }
-
-    private func withoutActions(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        body()
-        CATransaction.commit()
     }
 
     private func updateFrames() {

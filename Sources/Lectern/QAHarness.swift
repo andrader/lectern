@@ -13,21 +13,27 @@ final class QAHarness {
     private let outDir: URL
     private let quitWhenDone: Bool
     private let quit: () -> Void
-    private let pendingAlert: () -> NSAlert?
-    private let answerAlert: (Bool) -> Bool
+    private let activeAlert: () -> NSAlert?
     private var shotCounter = 0
+
+    // Alerts run modally (`runModal`), which starves Tasks, so a timer in the common and modal-panel run-loop
+    // modes watches for them. It answers each alert, in order, with the answers of the script's `alert:` steps.
+    private var alertAnswers: [Bool] = []
+    private var alertsHandled = 0
+    private var alertSteps = 0
+    private var alertTimer: Timer?
+    private var alertFirstSeen: (alert: NSAlert, at: Date)?
+    private var lastAlertEvidence: [String: Any]?
 
     init(
         controller: PresentationController,
         steps: [QAStep],
         outDir: URL?,
         quitWhenDone: Bool,
-        pendingAlert: @escaping () -> NSAlert?,
-        answerAlert: @escaping (Bool) -> Bool,
+        activeAlert: @escaping () -> NSAlert?,
         quit: @escaping () -> Void
     ) {
-        self.pendingAlert = pendingAlert
-        self.answerAlert = answerAlert
+        self.activeAlert = activeAlert
         self.controller = controller
         self.steps = steps
         self.outDir = outDir ?? URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("lectern-qa", isDirectory: true)
@@ -41,6 +47,7 @@ final class QAHarness {
         qaPrint("windows audience=\(controller.audience.window.windowNumber) presenter=\(controller.presenter.window.windowNumber)")
         await controller.settleRendering()
         qaPrint("ready out=\(outDir.path)")
+        startAlertWatcher()
 
         for step in steps {
             switch step {
@@ -71,10 +78,18 @@ final class QAHarness {
             case .clickVideo:
                 clickVideo()
             case .alert(let confirm):
-                let answered = answerAlert(confirm)
+                // The alert may already have been answered (it can appear while an earlier step waits) or may
+                // still be on its way (`q` quits from a deferred call): wait up to 2 s.
+                let index = alertSteps
+                alertSteps += 1
+                let deadline = Date().addingTimeInterval(2)
+                while alertsHandled <= index, Date() < deadline {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                let answered = alertsHandled > index
+                if !answered { alertsHandled = index + 1 }  // give up on this one; later alerts use later answers
                 qaPrint("alert:\(confirm ? "confirm" : "cancel") \(answered ? "answered" : "none pending")")
-                // Let the sheet end (and a cancelled quit settle) before the next step.
-                try? await Task.sleep(for: .milliseconds(200))
+                try? await Task.sleep(for: .milliseconds(200))  // let a cancelled quit settle
             case .resize(let target, let width, let height):
                 let window = target == .audience ? controller.audience.window : controller.presenter.window
                 window.setContentSize(NSSize(width: width, height: height))
@@ -90,6 +105,71 @@ final class QAHarness {
             }
         }
         if quitWhenDone { finish() }
+    }
+
+    private func startAlertWatcher() {
+        alertAnswers = steps.compactMap { if case .alert(let confirm) = $0 { confirm } else { nil } }
+        guard !alertAnswers.isEmpty else { return }
+        let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.watchAlert() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        alertTimer = timer
+    }
+
+    /// Runs inside the modal session. Once an alert has been on screen for a moment (so its occlusion state is
+    /// settled) it records the evidence and presses the scripted button via `stopModal`.
+    private func watchAlert() {
+        guard let alert = activeAlert(), NSApp.modalWindow === alert.window, alertsHandled < alertAnswers.count else {
+            alertFirstSeen = nil
+            return
+        }
+        let seen = alertFirstSeen?.alert === alert ? alertFirstSeen!.at : Date()
+        alertFirstSeen = (alert, seen)
+        guard Date().timeIntervalSince(seen) >= 0.3 else { return }
+        alertFirstSeen = nil
+        lastAlertEvidence = alertEvidence(alert)
+        let confirm = alertAnswers[alertsHandled]
+        alertsHandled += 1
+        NSApp.stopModal(withCode: confirm ? .alertFirstButtonReturn : .alertSecondButtonReturn)
+    }
+
+    private func alertEvidence(_ alert: NSAlert) -> [String: Any] {
+        let window = alert.window
+        let audience = controller.audience.window
+        let ordered = NSApp.orderedWindows
+        let alertIndex = ordered.firstIndex(of: window)
+        let audienceIndex = ordered.firstIndex(of: audience)
+        // The window server's own front-to-back list of this process's on-screen windows (no permission needed
+        // for numbers, layers and bounds): the ground truth for "is the alert above the audience window".
+        let onScreen = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
+            .filter { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
+        let numbers = onScreen.compactMap { $0[kCGWindowNumber as String] as? Int }
+        let alertRank = numbers.firstIndex(of: window.windowNumber)
+        let audienceRank = numbers.firstIndex(of: audience.windowNumber)
+        var above = false
+        if let alertRank { above = audienceRank.map { alertRank < $0 } ?? true }
+        return [
+            "windowNumber": window.windowNumber,
+            "audienceWindowNumber": audience.windowNumber,
+            "onScreenOrder": onScreen.map { info -> [String: Any] in
+                ["number": info[kCGWindowNumber as String] ?? NSNull(), "layer": info[kCGWindowLayer as String] ?? NSNull(),
+                 "bounds": info[kCGWindowBounds as String] ?? NSNull()]
+            },
+            "alertOnScreen": alertRank != nil,
+            "alertShown": true,
+            "title": alert.messageText,
+            "level": window.level.rawValue,
+            "isVisible": window.isVisible,
+            "occlusionVisible": window.occlusionState.contains(.visible),
+            "orderedIndex": alertIndex.map { $0 as Any } ?? NSNull(),
+            "audienceLevel": audience.level.rawValue,
+            "audienceVisible": audience.isVisible,
+            "audienceFullscreen": controller.audience.isFullscreen,
+            "audienceOrderedIndex": audienceIndex.map { $0 as Any } ?? NSNull(),
+            "aboveAudience": above,
+        ]
     }
 
     private func finish() {
@@ -175,9 +255,10 @@ final class QAHarness {
         state["clock"] = presenter.clockText
         state["timerText"] = presenter.timerText
         state["audienceBlackedOut"] = audience.slideView.blackedOut
-        let alert = pendingAlert()
-        state["alertShown"] = alert != nil
-        state["alertTitle"] = alert?.messageText ?? NSNull()
+        // The most recent alert shown (and answered) during this run, with its visibility evidence.
+        state["alertShown"] = lastAlertEvidence != nil
+        state["alertTitle"] = lastAlertEvidence?["title"] ?? NSNull()
+        state["alert"] = lastAlertEvidence ?? NSNull()
         let url = outDir.appendingPathComponent("\(name).json")
         do {
             let data = try JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys])

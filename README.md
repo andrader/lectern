@@ -54,7 +54,7 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 
 - **Two or more displays** (and no `--windowed`): the audience window is borderless and full screen on the non-main display, and the presenter console opens on the main display.
 - **One display, or `--windowed`**: two normal windows (audience and presenter). The audience window can be resized freely; the slide is scaled to fit and letterboxed in black.
-- `s` swaps the two displays (with one display it swaps the window positions and keeps each window's size, so pressing it twice restores both). A swap also clears a previous `f` choice, so the planner's full-screen decision applies again.
+- `s` swaps the two displays (with one display it swaps the window positions and keeps each window's size, so pressing it twice restores both). A swap between two displays also clears a previous `f` choice, so the planner's full-screen decision applies again; so does plugging or unplugging a display.
 - `f` toggles the audience window between full screen and windowed. Leaving full screen restores the window's earlier frame; entering it again uses the audience display (not the presenter's).
 - Keys work whichever of the two windows is in front. The cursor is hidden until the mouse moves when the audience window goes full screen and on every key press while it is full screen.
 - Closing either window (the red button, File > Close, Cmd+W) is a quit request: it asks for confirmation while presenting, otherwise quits. The app never keeps running with one window.
@@ -71,10 +71,9 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 | Home / End | First / last page |
 | `g`, digits, Return | Go to a page. The number is matched against page labels first, then against page numbers; if a label occurs several times, repeating the jump cycles through the occurrences. Backspace deletes a digit, Esc cancels. A navigation key (arrows, Space, Page Up/Down, Home, End) cancels the entry and navigates. Any other key cancels it. An unknown target beeps. |
 | `s` | Swap the audience and presenter displays |
-| `b` or `.` | Black out the audience window (press again to restore). The presenter console keeps showing the slide, dimmed, with a BLACKED OUT badge. |
+| `b` or `.` | Black out the audience window (press again to restore). The presenter console keeps showing the slide, dimmed, with a BLACKED OUT badge. A playing video is paused while blacked out and resumes when the blackout ends. |
 | `f` | Audience window full screen on/off |
-| `p` | Start / pause the timer |
-| Cmd+R | Reset the timer |
+| `p` | Start / pause the timer. Reset it with the Reset button or Timer > Reset (deliberately no shortcut). |
 | `+` / `-` | Larger / smaller notes text (8 to 48 pt, step 2) |
 | `v` | Start / stop the video on the current page |
 | `q`, Esc | Quit. Asks for confirmation while presenting (audience full screen, or timer running); otherwise quits at once. Cmd+Q behaves the same. |
@@ -149,7 +148,7 @@ Accepted link targets, all resolved relative to the PDF's directory unless absol
 
 Supported containers: `mp4`, `m4v`, `mov` (whatever AVFoundation can decode). `webm` and `mkv` are recognised but not playable. `http(s)` and other non-file links are ignored.
 
-Playback: click the link area in either window, or press `v` on the page. The video plays inline at the link's rectangle in both the audience and the presenter window, in sync (one player, two display layers). Sound comes out once, from the audience side; the presenter view is silent. `v` again stops it, and changing page stops it too. A link whose file does not exist gets a small "missing" badge at the top-left corner of its rectangle in the presenter window and does nothing when activated.
+Playback: click the link area in either window, or press `v` on the page. The video plays inline at the link's rectangle in both the audience and the presenter window, in sync (one player, two display layers). Sound comes out once, from the audience side; the presenter view is silent. `v` again stops it, and changing page stops it too. Black out (`b`) pauses the video and ending the blackout resumes it. The file's existence is checked each time playback starts. A link whose file does not exist gets a small "missing" badge at the top-left corner of its rectangle in the presenter window and does nothing when activated.
 
 ## Testing and QA harness
 
@@ -179,7 +178,7 @@ Steps:
 | `wait:<ms>` | Pause |
 | `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
 | `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
-| `alert:confirm`, `alert:cancel` | Answer the quit confirmation. In QA runs it is a sheet on the presenter window (instead of a blocking modal) and the state file records `alertShown` |
+| `alert:confirm`, `alert:cancel` | Answer the quit confirmation (the normal blocking alert; a run-loop timer presses the button). The step waits up to 2 s for the alert to appear. The state file records `alertShown`, `alertTitle` and an `alert` object with the alert's window level, visibility and whether it is above the audience window |
 | `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
 | `focus:audience`, `focus:presenter` | Make that window key |
 | `click:video` | Click the centre of the current page's video link |

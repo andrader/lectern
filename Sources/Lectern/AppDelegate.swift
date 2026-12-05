@@ -60,50 +60,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if forceQuit || !(controller?.isPresenting ?? false) { return .terminateNow }
-        // QA runs show the same confirmation as a sheet on the presenter window instead of a blocking modal,
-        // so the harness can observe and answer it (`alert:cancel`, `alert:confirm`).
-        if options.qaScript != nil, let window = controller?.presenter.window {
-            // Cancel this terminate right away (a `.terminateLater` nested loop would starve the harness)
-            // and quit for real from the sheet's completion when Quit was pressed.
-            guard qaPendingAlert == nil else { return .terminateCancel }
-            let alert = makeQuitAlert()
-            qaPendingAlert = alert
-            alert.beginSheetModal(for: window) { [weak self] response in
-                self?.qaPendingAlert = nil
-                if response == .alertFirstButtonReturn {
-                    self?.forceQuit = true
-                    NSApp.terminate(nil)
-                }
-            }
-            return .terminateCancel
-        }
         return confirmQuit() ? .terminateNow : .terminateCancel
     }
 
-    /// QA only: the quit confirmation currently shown as a sheet, if any.
-    private(set) var qaPendingAlert: NSAlert?
-
-    /// QA only: presses the first (confirm) or the second (cancel) button of the pending alert.
-    func qaAnswerAlert(confirm: Bool) -> Bool {
-        guard let alert = qaPendingAlert, alert.buttons.indices.contains(confirm ? 0 : 1) else { return false }
-        alert.buttons[confirm ? 0 : 1].performClick(nil)
-        return true
-    }
+    /// The alert currently running modally (the QA harness observes and answers it from a run-loop timer).
+    private(set) var activeAlert: NSAlert?
 
     func applicationWillTerminate(_ notification: Notification) {
         keyHandler.uninstall()
         controller?.shutdown()
     }
 
-    /// Runs a modal panel or alert so it is visible even above a full-screen audience window.
-    private func runModalVisible<T>(_ body: () -> T) -> T {
-        if let audience = controller?.audience { return audience.withWindowLowered(body) }
-        return body()
-    }
+    /// Modal panels and alerts get a window level above the full-screen audience window, otherwise they would
+    /// open behind it (the QA run checks this for the quit alert: `alert.aboveAudience` in the state file).
+    private static let modalLevel = AudienceWindowController.fullscreenLevel + 1
 
     private func runAlert(_ alert: NSAlert) -> NSApplication.ModalResponse {
-        alert.window.level = AudienceWindowController.fullscreenLevel + 1
-        return runModalVisible { alert.runModal() }
+        activeAlert = alert
+        defer { activeAlert = nil }
+        alert.window.level = Self.modalLevel
+        return alert.runModal()
     }
 
     private func makeQuitAlert() -> NSAlert {
@@ -152,8 +128,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.message = "Choose a PDF to present"
-        panel.level = AudienceWindowController.fullscreenLevel + 1
-        if runModalVisible({ panel.runModal() }) == .OK, let url = panel.url {
+        panel.level = Self.modalLevel
+        if panel.runModal() == .OK, let url = panel.url {
             open(url)
         } else if controller == nil {
             NSApp.terminate(nil)
@@ -206,8 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 steps: script,
                 outDir: options.qaOut,
                 quitWhenDone: options.qaQuitWhenDone,
-                pendingAlert: { [weak self] in self?.qaPendingAlert },
-                answerAlert: { [weak self] confirm in self?.qaAnswerAlert(confirm: confirm) ?? false },
+                activeAlert: { [weak self] in self?.activeAlert },
                 quit: { [weak self] in
                     self?.forceQuit = true
                     NSApp.terminate(nil)

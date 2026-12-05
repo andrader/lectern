@@ -6,8 +6,8 @@ import LecternCore
 ///
 /// One `AVPlayer` feeds two `AVPlayerLayer`s: one inside the audience slide view's `overlayLayer`, one inside
 /// the presenter's current-slide `overlayLayer`. A single player has a single audio output, so the audience
-/// hears the sound and the presenter view is silent by construction. Blackout needs no special handling:
-/// `SlideView.blackedOut` hides its whole `overlayLayer` (the audio keeps playing).
+/// hears the sound and the presenter view is silent by construction. Blackout hides the audience overlay
+/// layer (`SlideView.blackedOut`) and pauses the video, which resumes when the blackout ends.
 ///
 /// Failures (missing file, unplayable item) never crash: the presenter shows a small badge over the link rect
 /// and the audience shows nothing.
@@ -63,12 +63,14 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
     private var ended = false
     private var lastError: String?
     private var missing = false
+    /// True while the video is paused only because the audience is blacked out.
+    private var pausedByBlackout = false
 
     // QA frame capture (see `VideoControlling.qaCaptureEnabled`).
     var qaCaptureEnabled = false
     private var videoOutput: AVPlayerItemVideoOutput?
     private var lastQAFrame: CGImage?
-    private let ciContext = CIContext()
+    private lazy var ciContext = CIContext()
 
     init(controller: PresentationController) {
         self.controller = controller
@@ -106,6 +108,7 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
             let hit = controller.deck.videoLinks(at: pageIndex).first(where: { $0.rectInPage.contains(pointInPage) })
         else { return false }
         if let active = link, active == hit, let player {
+            pausedByBlackout = false
             if player.rate > 0 {
                 player.pause()
             } else {
@@ -168,16 +171,28 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
 
     func presentationDidChange(_ state: PresentationState, change: PresentationChange) {
         if change.contains(.page) || change == .all { refreshHints() }
+        if change.contains(.blackout), let player {
+            // No sound over a black screen: pause while blacked out, resume afterwards.
+            if state.blackout, player.rate > 0 {
+                player.pause()
+                pausedByBlackout = true
+            } else if !state.blackout, pausedByBlackout {
+                pausedByBlackout = false
+                player.play()
+            }
+        }
     }
 
     // MARK: - Playback
 
     private func start(_ target: VideoLink) {
         let ext = target.url.pathExtension.lowercased()
-        guard target.exists, VideoLinkResolver.playableExtensions.contains(ext) else {
+        // Checked now, not at deck load: the file may have been copied in (or removed) since.
+        let exists = FileManager.default.fileExists(atPath: target.url.path)
+        guard exists, VideoLinkResolver.playableExtensions.contains(ext) else {
             Log.app.warning("Video missing or unsupported: \(target.url.path)")
             missing = true
-            lastError = target.exists ? "unsupported" : "missing"
+            lastError = exists ? "unsupported" : "missing"
             showBadge("Video missing: \(target.url.lastPathComponent)", for: target)
             return
         }
@@ -202,8 +217,13 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] observed, _ in
             let failed = observed.status == .failed
             let message = observed.error?.localizedDescription ?? "unknown error"
+            let id = ObjectIdentifier(observed)
             guard failed else { return }
-            Task { @MainActor [weak self] in self?.playbackFailed(message) }
+            // The hop to the main actor is asynchronous: ignore a failure of an item that is no longer current.
+            Task { @MainActor [weak self] in
+                guard let self, let current = self.item, ObjectIdentifier(current) == id else { return }
+                self.playbackFailed(message)
+            }
         }
         endObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
@@ -217,7 +237,11 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
             surface.view.overlayLayer.addSublayer(surface.container)
         }
         layoutAll()
-        player.play()
+        if controller.blackout {
+            pausedByBlackout = true  // started while blacked out: stay silent until the blackout ends
+        } else {
+            player.play()
+        }
     }
 
     private func playbackFailed(_ message: String) {
@@ -245,16 +269,10 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         videoOutput = nil
         link = nil
         ended = false
+        pausedByBlackout = false
     }
 
     // MARK: - Layers
-
-    private func withoutActions(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        body()
-        CATransaction.commit()
-    }
 
     private func surface(for view: SlideView) -> Surface? {
         surfaces.first { $0.view === view }

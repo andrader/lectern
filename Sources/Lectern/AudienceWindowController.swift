@@ -64,14 +64,6 @@ final class AudienceWindowController: NSObject, PresentationObserver, NSWindowDe
         window.close()
     }
 
-    /// Runs `body` (a modal panel or alert) with the full-screen window below modal level, so the dialog is visible.
-    func withWindowLowered<T>(_ body: () -> T) -> T {
-        let wasFullscreen = isFullscreen
-        if wasFullscreen { window.level = .normal }
-        defer { if wasFullscreen, isFullscreen { window.level = Self.fullscreenLevel } }
-        return body()
-    }
-
     /// Hides the pointer until it moves (used on key presses while the audience window is full screen).
     func hideCursorIfFullscreen() {
         if isFullscreen { NSCursor.setHiddenUntilMouseMoves(true) }

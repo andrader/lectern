@@ -9,8 +9,10 @@ final class ScreenManager {
     private unowned let presenter: PresenterWindowController
     private let windowed: Bool
     private(set) var swapped = false
-    /// Set by `f`; overrides the planner's full-screen decision until the next swap (`swap()` clears it).
+    /// Set by `f`; overrides the planner's full-screen decision until the next two-screen swap or a change of
+    /// the number of screens.
     private var fullscreenOverride: Bool?
+    private var lastScreenCount: Int?
     /// The planner's audience screen from the last `apply` (nil with fewer than two screens).
     private var audienceScreen: NSScreen?
     private var observer: NSObjectProtocol?
@@ -48,7 +50,12 @@ final class ScreenManager {
 
     func apply(initial: Bool, replaceWindows: Bool = false) {
         let pairs = screenPairs()
-        // `swapped` only means something with two or more displays; unplugging resets the roles.
+        // A different display setup invalidates an `f` choice (it would e.g. cover the only screen after the
+        // projector is unplugged), and `swapped` only means something with two or more displays.
+        if pairs.count != lastScreenCount {
+            fullscreenOverride = nil
+            lastScreenCount = pairs.count
+        }
         if pairs.count < 2 { swapped = false }
         let plan = ScreenPlanner.plan(screens: pairs.map(\.info), windowed: windowed, swapped: swapped)
         func screen(_ id: Int?) -> NSScreen? { pairs.first { $0.info.id == id }?.screen }
@@ -94,10 +101,11 @@ final class ScreenManager {
 
     private func frame(size: NSSize, on screen: NSScreen, offset: CGPoint) -> NSRect {
         let visible = screen.visibleFrame
-        let width = min(size.width, visible.width * 0.95)
-        let height = min(size.height, visible.height * 0.95)
-        let x = visible.midX - width / 2 + offset.x
-        let y = visible.midY - height / 2 + offset.y
+        // Whole points, so placing a window on the same screen twice gives exactly the same frame.
+        let width = min(size.width, visible.width * 0.95).rounded()
+        let height = min(size.height, visible.height * 0.95).rounded()
+        let x = (visible.midX - width / 2 + offset.x).rounded()
+        let y = (visible.midY - height / 2 + offset.y).rounded()
         return NSRect(x: x, y: y, width: width, height: height)
     }
 
@@ -110,8 +118,8 @@ final class ScreenManager {
 
     /// `s`: exchange audience and presenter displays. With one screen the two windows swap frames.
     func swap() {
-        fullscreenOverride = nil
         if NSScreen.screens.count >= 2 {
+            fullscreenOverride = nil
             swapped.toggle()
             apply(initial: false, replaceWindows: true)
         } else if !audience.isFullscreen {

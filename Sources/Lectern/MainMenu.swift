@@ -51,7 +51,7 @@ enum MainMenu {
         // Timer
         let timer = submenu(in: main, title: "Timer")
         addCommand("Start / Pause (P)", .toggleTimer, to: timer, target: target)
-        addCommand("Reset", .resetTimer, to: timer, target: target, key: "r")
+        addCommand("Reset", .resetTimer, to: timer, target: target)  // no key equivalent: too easy to hit by accident
 
         // Window
         let window = submenu(in: main, title: "Window")
@@ -68,8 +68,8 @@ enum MainMenu {
         return menu
     }
 
-    private static func addCommand(_ title: String, _ command: KeyCommand, to menu: NSMenu, target: AppDelegate, key: String = "") {
-        let item = NSMenuItem(title: title, action: #selector(AppDelegate.performMenuCommand(_:)), keyEquivalent: key)
+    private static func addCommand(_ title: String, _ command: KeyCommand, to menu: NSMenu, target: AppDelegate) {
+        let item = NSMenuItem(title: title, action: #selector(AppDelegate.performMenuCommand(_:)), keyEquivalent: "")
         item.target = target
         item.representedObject = CommandBox(command)
         menu.addItem(item)
