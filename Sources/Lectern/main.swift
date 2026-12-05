@@ -1,37 +1,35 @@
 import AppKit
 import LecternCore
 
-if CommandLine.arguments.contains("--version") {
-    print("Lectern \(LecternVersion.current)")
+func describe(_ error: LaunchError) -> String {
+    switch error {
+    case .unknownFlag(let flag): "unknown option '\(flag)'"
+    case .missingValue(let flag): "option '\(flag)' needs a value"
+    case .badPage(let value): "invalid page '\(value)' (expected an integer >= 1)"
+    case .badQAScript(let detail): "invalid QA script: \(detail)"
+    case .unexpectedArgument(let arg): "unexpected argument '\(arg)'"
+    }
+}
+
+let launchOptions: LaunchOptions
+do {
+    launchOptions = try LaunchOptions.parse(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    printStderr("lectern: \(describe(error))\n\n\(LaunchOptions.usage)")
+    exit(2)
+}
+
+if launchOptions.showHelp {
+    print(LaunchOptions.usage)
+    exit(0)
+}
+if launchOptions.showVersion {
+    print(LaunchOptions.versionString)
     exit(0)
 }
 
-@MainActor
-final class StubAppDelegate: NSObject, NSApplicationDelegate {
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        false
-    }
-}
-
-MainActor.assumeIsolated {
-    let app = NSApplication.shared
-    app.setActivationPolicy(.regular)
-    let delegate = StubAppDelegate()
-    app.delegate = delegate
-    // Minimal main menu so Cmd+Q quits.
-    let mainMenu = NSMenu()
-    let appItem = NSMenuItem()
-    mainMenu.addItem(appItem)
-    let appMenu = NSMenu()
-    appMenu.addItem(
-        withTitle: "Quit Lectern",
-        action: #selector(NSApplication.terminate(_:)),
-        keyEquivalent: "q")
-    appItem.submenu = appMenu
-    app.mainMenu = mainMenu
-    app.run()
-}
+let application = NSApplication.shared
+application.setActivationPolicy(.regular)
+let appDelegate = AppDelegate(options: launchOptions)
+application.delegate = appDelegate
+application.run()

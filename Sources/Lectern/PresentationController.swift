@@ -1,0 +1,339 @@
+import AppKit
+import LecternCore
+
+/// Hook for video playback (added later as `VideoOverlayController`). Wire it by assigning
+/// `PresentationController.videoController` in `installVideoController()`.
+///
+/// - `toggle()`: start/stop the video of the current page (`v` key); no-op when the page has none.
+/// - `stop()`: stop and hide any video; called on every page change.
+/// - `handleClick(pageIndex:pointInPage:)`: a click on the slide in either window (absolute page space);
+///   return true when it was consumed (e.g. it hit a video link rect).
+/// - `qaState`: merged into the QA state JSON under `"video"`.
+@MainActor
+protocol VideoControlling: AnyObject {
+    func toggle()
+    func stop()
+    func handleClick(pageIndex: Int, pointInPage: CGPoint) -> Bool
+    var qaState: [String: Any] { get }
+}
+
+struct PresentationChange: OptionSet, Sendable {
+    let rawValue: Int
+    static let page = PresentationChange(rawValue: 1 << 0)
+    static let blackout = PresentationChange(rawValue: 1 << 1)
+    static let timer = PresentationChange(rawValue: 1 << 2)
+    static let notesFont = PresentationChange(rawValue: 1 << 3)
+    static let goto = PresentationChange(rawValue: 1 << 4)
+    static let screens = PresentationChange(rawValue: 1 << 5)
+    static let all: PresentationChange = [.page, .blackout, .timer, .notesFont, .goto, .screens]
+}
+
+struct PresentationState: Equatable {
+    var current: Int
+    var preview: Int?
+    var total: Int
+    var label: String
+    var counter: String
+    var nextLabel: String?
+    var note: String
+    var blackout: Bool
+    var timerState: TimerModel.State
+    var timerTargetMinutes: Double?
+    var notesFontSize: Double
+    var gotoBuffer: String?
+}
+
+@MainActor
+protocol PresentationObserver: AnyObject {
+    func presentationDidChange(_ state: PresentationState, change: PresentationChange)
+}
+
+@MainActor
+final class PresentationController {
+    static let minNotesFontSize = 8.0
+    static let maxNotesFontSize = 48.0
+    static let defaultNotesFontSize = 18.0
+    static let notesFontStep = 2.0
+    static let navigationThrottle: TimeInterval = 0.030
+
+    let deck: Deck
+    let windowed: Bool
+    let cache: RenderCache
+    private(set) var navigator: Navigator
+    private(set) var timer = TimerModel()
+    private(set) var blackout = false
+    private(set) var notesFontSize: Double
+    private var mapper = KeyMapper()
+    private var lastNavigationUptime: TimeInterval = 0
+    private var switchStart: ContinuousClock.Instant?
+    private(set) var lastSwitchMs: Double?
+    private var observers: [WeakObserver] = []
+
+    private(set) var audience: AudienceWindowController!
+    private(set) var presenter: PresenterWindowController!
+    private(set) var screens: ScreenManager!
+
+    /// Video hook; see `VideoControlling`.
+    var videoController: VideoControlling?
+
+    private struct WeakObserver {
+        weak var value: (any PresentationObserver)?
+    }
+
+    init(deck: Deck, windowed: Bool, startPage: Int?) {
+        self.deck = deck
+        self.windowed = windowed
+        cache = RenderCache(url: deck.url)
+        var nav = Navigator(map: deck.overlayMap)
+        if let startPage {
+            if startPage < 1 || startPage > deck.pageCount {
+                Log.app.warning("--page \(startPage) is outside 1...\(deck.pageCount); clamping")
+            }
+            nav.go(to: startPage - 1)
+        }
+        navigator = nav
+        let configured = deck.pdfpc?.noteFontSize ?? Self.defaultNotesFontSize
+        notesFontSize = min(Self.maxNotesFontSize, max(Self.minNotesFontSize, configured.rounded()))
+    }
+
+    // MARK: - Lifecycle
+
+    func start() {
+        audience = AudienceWindowController(controller: self)
+        presenter = PresenterWindowController(controller: self)
+        screens = ScreenManager(controller: self, audience: audience, presenter: presenter, windowed: windowed)
+        addObserver(audience)
+        addObserver(presenter)
+        installVideoController()
+        updatePrefetch()
+        screens.apply(initial: true)
+        audience.window.orderFront(nil)
+        presenter.window.makeKeyAndOrderFront(nil)
+        notify(.all)
+    }
+
+    /// Wiring point for video playback, e.g. `videoController = VideoOverlayController(controller: self)`.
+    private func installVideoController() {}
+
+    func shutdown() {
+        videoController?.stop()
+        screens?.invalidate()
+        audience?.close()
+        presenter?.close()
+    }
+
+    func owns(window: NSWindow) -> Bool {
+        window === audience?.window || window === presenter?.window
+    }
+
+    // MARK: - Observers
+
+    func addObserver(_ observer: any PresentationObserver) {
+        observers.removeAll { $0.value == nil }
+        observers.append(WeakObserver(value: observer))
+    }
+
+    func state() -> PresentationState {
+        let current = navigator.current
+        let preview = navigator.preview
+        return PresentationState(
+            current: current,
+            preview: preview,
+            total: deck.pageCount,
+            label: deck.labels.label(at: current),
+            counter: deck.labels.counterLabel(at: current),
+            nextLabel: preview.map { deck.labels.label(at: $0) },
+            note: deck.notes.note(forPage: current),
+            blackout: blackout,
+            timerState: timer.state,
+            timerTargetMinutes: deck.pdfpc?.duration,
+            notesFontSize: notesFontSize,
+            gotoBuffer: mapper.gotoBuffer
+        )
+    }
+
+    private func notify(_ change: PresentationChange) {
+        let snapshot = state()
+        observers.removeAll { $0.value == nil }
+        for observer in observers { observer.value?.presentationDidChange(snapshot, change: change) }
+    }
+
+    func timerElapsed(at now: Date = Date()) -> TimeInterval { timer.elapsed(at: now) }
+
+    // MARK: - Presenting state
+
+    /// True when the audience is shown full screen or the timer is running (quit asks for confirmation).
+    var isPresenting: Bool {
+        (audience?.isFullscreen ?? false) || timer.state == .running
+    }
+
+    // MARK: - Input
+
+    private static func isNavigation(_ command: KeyCommand) -> Bool {
+        switch command {
+        case .next, .previous, .nextLogical, .previousLogical: true
+        default: false
+        }
+    }
+
+    private static func allowsRepeat(_ input: KeyInput) -> Bool {
+        switch input.keyCode {
+        case KeyCode.leftArrow, KeyCode.rightArrow, KeyCode.upArrow, KeyCode.downArrow,
+            KeyCode.pageUp, KeyCode.pageDown, KeyCode.space, KeyCode.equals, KeyCode.minus,
+            KeyCode.keypadPlus, KeyCode.keypadMinus:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Feeds a key through `KeyMapper` and performs the resulting command. Returns true when the key was
+    /// consumed (so the event must not reach the responder chain or menus).
+    ///
+    /// `hardware` is true for real key events: repeats of non-navigation keys are ignored and navigation
+    /// is throttled to one command per 30 ms. QA-injected keys use the same path with `hardware == false`.
+    @discardableResult
+    func handleKey(_ input: KeyInput, isRepeat: Bool = false, hardware: Bool = false) -> Bool {
+        if input.command || input.control || input.option { return false }
+        if hardware, isRepeat, !Self.allowsRepeat(input) { return true }
+        let before = mapper.gotoBuffer
+        let command = mapper.handle(input)
+        let after = mapper.gotoBuffer
+        if before != after { notify(.goto) }
+        if hardware, Self.isNavigation(command) {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastNavigationUptime < Self.navigationThrottle { return true }
+            lastNavigationUptime = now
+        }
+        if command != .none { perform(command) }
+        return command != .none || before != nil || after != nil
+    }
+
+    func perform(_ command: KeyCommand) {
+        switch command {
+        case .next: didNavigate(navigator.next())
+        case .previous: didNavigate(navigator.previous())
+        case .nextLogical: didNavigate(navigator.nextLogical())
+        case .previousLogical: didNavigate(navigator.previousLogical())
+        case .first: didNavigate(navigator.first())
+        case .last: didNavigate(navigator.last())
+        case .gotoPage(let text): gotoPage(text)
+        case .swapScreens: screens.swap()
+        case .toggleBlackout:
+            blackout.toggle()
+            notify(.blackout)
+        case .toggleFullscreen:
+            screens.toggleFullscreen()
+            notify(.screens)
+        case .toggleTimer:
+            timer.toggle(at: Date())
+            notify(.timer)
+        case .resetTimer:
+            timer.reset()
+            notify(.timer)
+        case .notesLarger: changeNotesFont(by: Self.notesFontStep)
+        case .notesSmaller: changeNotesFont(by: -Self.notesFontStep)
+        case .toggleVideo: videoController?.toggle()
+        case .quit: NSApp.terminate(nil)
+        case .none: break
+        }
+    }
+
+    /// 1-based go-to by physical page number (QA `page:N`).
+    func go(toPageNumber number: Int) {
+        didNavigate(navigator.go(to: number - 1))
+    }
+
+    /// Committed `g` buffer: a page label first (cycling through repeated labels), else a 1-based page number.
+    private func gotoPage(_ text: String) {
+        let matches = deck.labels.indices(forLabel: text)
+        if !matches.isEmpty {
+            let target = matches.first { $0 > navigator.current } ?? matches[0]
+            didNavigate(navigator.go(to: target))
+        } else if let number = Int(text), number >= 1, number <= deck.pageCount {
+            didNavigate(navigator.go(to: number - 1))
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    private func changeNotesFont(by delta: Double) {
+        let size = min(Self.maxNotesFontSize, max(Self.minNotesFontSize, notesFontSize + delta))
+        guard size != notesFontSize else { return }
+        notesFontSize = size
+        notify(.notesFont)
+    }
+
+    func handleClick(pageIndex: Int, pointInPage: CGPoint) {
+        _ = videoController?.handleClick(pageIndex: pageIndex, pointInPage: pointInPage)
+    }
+
+    // MARK: - Page changes
+
+    private func didNavigate(_ moved: Bool) {
+        guard moved else { return }
+        switchStart = .now
+        lastSwitchMs = nil
+        videoController?.stop()
+        updatePrefetch()
+        notify(.page)
+    }
+
+    private func updatePrefetch() {
+        let current = navigator.current
+        var pages = [current]
+        if let next = navigator.preview {
+            pages.append(next)
+            if let after = navigator.map.nextVisible(after: next) { pages.append(after) }
+        }
+        if let previous = navigator.map.previousVisible(before: current) { pages.append(previous) }
+        cache.setPrefetchPages(pages)
+    }
+
+    /// Called by the audience view whenever an image became visible.
+    func audienceDidDisplay(page: Int) {
+        guard page == navigator.current, let start = switchStart else { return }
+        let elapsed = ContinuousClock.now - start
+        lastSwitchMs = Double(elapsed.components.seconds) * 1000 + Double(elapsed.components.attoseconds) / 1e15
+        switchStart = nil
+    }
+
+    /// Forces both slide views to render at their current size and waits for all renders (QA).
+    func settleRendering() async {
+        audience?.slideView.refreshNow()
+        presenter?.currentView.refreshNow()
+        presenter?.nextView.refreshNow()
+        await cache.waitUntilIdle()
+    }
+
+    // MARK: - QA
+
+    var qaState: [String: Any] {
+        let s = state()
+        let stats = cache.stats
+        var result: [String: Any] = [
+            "page": s.current,
+            "pageNumber": s.current + 1,
+            "label": s.label,
+            "counter": s.counter,
+            "counterText": "\(s.counter) / \(s.total)",
+            "total": s.total,
+            "note": s.note,
+            "blackout": s.blackout,
+            "timerState": "\(s.timerState)",
+            "timerElapsed": timerElapsed(),
+            "notesFontSize": s.notesFontSize,
+            "gotoBuffer": s.gotoBuffer.map { $0 as Any } ?? NSNull(),
+            "cache": [
+                "hits": stats.hits, "misses": stats.misses, "bytes": stats.bytes,
+                "count": stats.count, "inflight": stats.inflight, "pending": stats.pending,
+            ],
+            "video": videoController?.qaState ?? ["active": false],
+        ]
+        result["preview"] = s.preview.map { $0 as Any } ?? NSNull()
+        result["lastSwitchMs"] = lastSwitchMs.map { $0 as Any } ?? NSNull()
+        result["audienceShowsExactImage"] = audience?.slideView.showsExactImage ?? false
+        result["presenterShowsExactImage"] = presenter?.currentView.showsExactImage ?? false
+        return result
+    }
+}
