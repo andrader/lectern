@@ -67,6 +67,8 @@ final class PresentationController {
     let cache: RenderCache
     private(set) var navigator: Navigator
     private(set) var timer = TimerModel()
+    /// Per-slide and per-page time, counted only while `timer` runs (always accumulated; written only when enabled).
+    private(set) var timings = SlideTimingAccumulator()
     private(set) var blackout = false
     private(set) var notesFontSize: Double
     private var mapper = KeyMapper()
@@ -100,6 +102,7 @@ final class PresentationController {
             nav.go(to: startPage - 1)
         }
         navigator = nav
+        timings.pageChanged(to: nav.current, slideStart: deck.overlayMap.logicalSlideStart(of: nav.current), at: Date())
         let configured = deck.pdfpc?.noteFontSize ?? Self.defaultNotesFontSize
         notesFontSize = min(Self.maxNotesFontSize, max(Self.minNotesFontSize, configured.rounded()))
     }
@@ -164,6 +167,27 @@ final class PresentationController {
     }
 
     func timerElapsed(at now: Date = Date()) -> TimeInterval { timer.elapsed(at: now) }
+
+    func currentSlideSeconds(at now: Date = Date()) -> TimeInterval { timings.currentSlideSeconds(at: now) }
+
+    /// The rows of the timings CSV for what has been recorded so far.
+    func timingRows(at now: Date = Date()) -> [SlideTimingsCSV.Row] {
+        SlideTimingsCSV.rows(from: timings, at: now, map: deck.overlayMap, labels: deck.labels)
+    }
+
+    /// Writes `<deck>.timings-<stamp>.csv` next to the PDF when `enabled` and something was recorded. Failures are
+    /// logged, never thrown: quitting must not be blocked.
+    func writeTimings(enabled: Bool, at now: Date = Date()) {
+        do {
+            if let url = try SlideTimingsCSV.write(rows: timingRows(at: now), forPDF: deck.url, date: now, enabled: enabled) {
+                Log.app.info("wrote timings \(url.path)")
+                printStderr("LECTERN: wrote timings \(url.path)")
+            }
+        } catch {
+            Log.app.error("could not write timings next to \(self.deck.url.path): \(error.localizedDescription)")
+            printStderr("lectern: could not write timings next to \(deck.url.path): \(error.localizedDescription)")
+        }
+    }
 
     // MARK: - Presenting state
 
@@ -230,10 +254,13 @@ final class PresentationController {
         case .toggleFullscreen:
             screens.toggleFullscreen()
         case .toggleTimer:
-            timer.toggle(at: Date())
+            let now = Date()
+            timer.toggle(at: now)
+            if timer.state == .running { timings.start(at: now) } else { timings.pause(at: now) }
             notify(.timer)
         case .resetTimer:
             timer.reset()
+            timings.reset()
             notify(.timer)
         case .notesLarger: changeNotesFont(by: Self.notesFontStep)
         case .notesSmaller: changeNotesFont(by: -Self.notesFontStep)
@@ -279,6 +306,8 @@ final class PresentationController {
 
     private func didNavigate(_ moved: Bool) {
         guard moved else { return }
+        let page = navigator.current
+        timings.pageChanged(to: page, slideStart: deck.overlayMap.logicalSlideStart(of: page), at: Date())
         switchStart = .now
         lastSwitchMs = nil
         videoController?.stop()
@@ -337,6 +366,16 @@ final class PresentationController {
             ],
             "video": videoController?.qaState ?? ["active": false],
         ]
+        let now = Date()
+        result["slideTimings"] = [
+            "currentSlideSeconds": currentSlideSeconds(at: now),
+            "currentSlideText": TimerModel.format(currentSlideSeconds(at: now)),
+            "rows": timingRows(at: now).map { row -> [String: Any] in
+                ["label": row.label, "firstPage": row.firstPage, "pages": row.pages,
+                 "seconds": row.seconds, "visits": row.visits]
+            },
+            "pageSeconds": Dictionary(uniqueKeysWithValues: timings.pageSeconds(at: now).map { (String($0.key + 1), $0.value) }),
+        ] as [String: Any]
         result["preview"] = s.preview.map { $0 as Any } ?? NSNull()
         result["lastSwitchMs"] = lastSwitchMs.map { $0 as Any } ?? NSNull()
         result["presenterDimmed"] = presenter?.currentView.dimmed ?? false

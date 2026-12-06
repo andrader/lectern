@@ -220,7 +220,8 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             currentView.dimmed = state.blackout
         }
         if change.contains(.goto) { gotoHUD.update(buffer: state.gotoBuffer) }
-        if change.contains(.timer) { tick() }
+        // The slide time follows the page too, so it never shows the previous slide's value (also while paused).
+        if change.contains(.timer) || change.contains(.page) { tick() }
     }
 
     private func setNotes(_ note: String, size: Double, resetScroll: Bool) {
@@ -250,6 +251,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         guard let state = lastState else { return }
         timerView.update(
             elapsed: controller.timerElapsed(at: now),
+            slideElapsed: controller.currentSlideSeconds(at: now),
             state: state.timerState,
             targetMinutes: state.timerTargetMinutes
         )
@@ -273,4 +275,5 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
     var clockText: String { clockLabel.stringValue }
     var timerText: String { TimerModel.format(controller.timerElapsed()) }
+    var slideTimeText: String { timerView.slideText }
 }

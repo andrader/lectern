@@ -128,6 +128,7 @@ final class CounterLabel: NSView {
 final class ClockTimerView: NSView {
     private let timeLabel = makeLabel("00:00", size: 42, weight: .semibold, monospacedDigits: true)
     private let targetLabel = makeLabel("", size: 14, weight: .regular, color: Theme.secondary, monospacedDigits: true)
+    private let slideLabel = makeLabel("slide 00:00", size: 14, weight: .regular, color: Theme.secondary, monospacedDigits: true)
     private let startButton = NoFocusButton(title: "Start", target: nil, action: nil)
     private let resetButton = NoFocusButton(title: "Reset", target: nil, action: nil)
     var onStartPause: (() -> Void)?
@@ -146,6 +147,7 @@ final class ClockTimerView: NSView {
         resetButton.action = #selector(resetPressed)
         addSubview(timeLabel)
         addSubview(targetLabel)
+        addSubview(slideLabel)
         addSubview(startButton)
         addSubview(resetButton)
         NSLayoutConstraint.activate([
@@ -153,7 +155,9 @@ final class ClockTimerView: NSView {
             timeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             targetLabel.leadingAnchor.constraint(equalTo: timeLabel.trailingAnchor, constant: 8),
             targetLabel.lastBaselineAnchor.constraint(equalTo: timeLabel.lastBaselineAnchor),
-            startButton.leadingAnchor.constraint(equalTo: targetLabel.trailingAnchor, constant: 14),
+            slideLabel.leadingAnchor.constraint(equalTo: targetLabel.trailingAnchor, constant: 10),
+            slideLabel.lastBaselineAnchor.constraint(equalTo: timeLabel.lastBaselineAnchor),
+            startButton.leadingAnchor.constraint(equalTo: slideLabel.trailingAnchor, constant: 14),
             startButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             startButton.widthAnchor.constraint(equalToConstant: 76),
             resetButton.leadingAnchor.constraint(equalTo: startButton.trailingAnchor, constant: 6),
@@ -169,8 +173,11 @@ final class ClockTimerView: NSView {
     @objc private func startPressed() { onStartPause?() }
     @objc private func resetPressed() { onReset?() }
 
-    func update(elapsed: TimeInterval, state: TimerModel.State, targetMinutes: Double?) {
+    var slideText: String { slideLabel.stringValue }
+
+    func update(elapsed: TimeInterval, slideElapsed: TimeInterval, state: TimerModel.State, targetMinutes: Double?) {
         timeLabel.stringValue = TimerModel.format(elapsed)
+        slideLabel.stringValue = "slide " + TimerModel.format(slideElapsed)
         timeLabel.textColor = state == .running ? Theme.running : Theme.text
         startButton.title = state == .running ? "Pause" : (state == .paused ? "Resume" : "Start")
         if let targetMinutes {

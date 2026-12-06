@@ -18,10 +18,13 @@ public struct LaunchOptions: Equatable, Sendable {
     public var qaQuitWhenDone: Bool
     public var showHelp: Bool
     public var showVersion: Bool
+    /// `--timings`: write the slide timings CSV for this run, whatever the stored menu preference says.
+    public var timings: Bool
 
     public init(
         pdfPath: String? = nil,
         windowed: Bool = false,
+        timings: Bool = false,
         page: Int? = nil,
         qaScript: [QAStep]? = nil,
         qaOut: URL? = nil,
@@ -31,6 +34,7 @@ public struct LaunchOptions: Equatable, Sendable {
     ) {
         self.pdfPath = pdfPath
         self.windowed = windowed
+        self.timings = timings
         self.page = page
         self.qaScript = qaScript
         self.qaOut = qaOut
@@ -46,6 +50,7 @@ public struct LaunchOptions: Equatable, Sendable {
         Options:
           --windowed      Keep both windows windowed (no full-screen audience window)
           --page N        Start at page N (1-based)
+          --timings       Write a slide timings CSV next to the PDF when quitting (this run only)
           --help          Show this help
           --version       Show the version
         """
@@ -107,6 +112,8 @@ public struct LaunchOptions: Equatable, Sendable {
                 switch flag {
                 case "--windowed":
                     options.windowed = true
+                case "--timings":
+                    options.timings = true
                 case "--help":
                     options.showHelp = true
                 case "--version":

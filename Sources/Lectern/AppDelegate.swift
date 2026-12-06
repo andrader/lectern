@@ -3,7 +3,7 @@ import LecternCore
 import UniformTypeIdentifiers
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let options: LaunchOptions
     private let keyHandler = KeyHandler()
     private(set) var controller: PresentationController?
@@ -66,7 +66,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The alert currently running modally (the QA harness observes and answers it from a run-loop timer).
     private(set) var activeModal: QAHarness.Modal?
 
+    /// UserDefaults key of the "Record Slide Timings" menu choice (off by default).
+    static let recordTimingsKey = "recordSlideTimings"
+
+    private var timingsEnabled: Bool {
+        SlideTimingsCSV.shouldWrite(
+            flag: options.timings, storedDefault: UserDefaults.standard.bool(forKey: Self.recordTimingsKey))
+    }
+
+    @objc func toggleRecordTimings(_ sender: NSMenuItem) {
+        let defaults = UserDefaults.standard
+        defaults.set(!defaults.bool(forKey: Self.recordTimingsKey), forKey: Self.recordTimingsKey)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleRecordTimings(_:)) {
+            item.state = UserDefaults.standard.bool(forKey: Self.recordTimingsKey) ? .on : .off
+        }
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        controller?.writeTimings(enabled: timingsEnabled)
         keyHandler.uninstall()
         controller?.shutdown()
     }
@@ -139,8 +160,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Opens `url` as the presentation. CLI `--page`/`--windowed` and the QA script apply to the first one only.
-    private func open(_ url: URL, fromCLI: Bool = false) {
-        if controller?.isPresenting == true, options.qaScript == nil, !confirmReplace() { return }
+    /// Returns the new controller, or nil when nothing was replaced. `qaStep` is the QA `open:` step: it takes the
+    /// real replace path, including the confirmation (plain QA runs skip it so File > Open stays non-blocking).
+    @discardableResult
+    private func open(_ url: URL, fromCLI: Bool = false, qaStep: Bool = false) -> PresentationController? {
+        if controller?.isPresenting == true, options.qaScript == nil || qaStep, !confirmReplace() { return nil }
         let deck: Deck
         do {
             deck = try Deck(url: url)
@@ -158,13 +182,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if controller == nil {
                 Task { [weak self] in self?.showOpenPanel() }
             }
-            return
+            return nil
         }
 
         let first = !firstDocumentOpened
         firstDocumentOpened = true
         // Shut the old presentation down first: its close must not reset the presentation options (Dock and
         // menu bar hiding) that the new full-screen audience window is about to set.
+        controller?.writeTimings(enabled: timingsEnabled)
         controller?.shutdown()
         controller = nil
         keyHandler.controller = nil
@@ -186,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 quitWhenDone: options.qaQuitWhenDone,
                 activeModal: { [weak self] in self?.activeModal },
                 openPanel: { [weak self] in self?.openDocument(nil) },
+                openDocument: { [weak self] url in self?.open(url, qaStep: true) },
                 quit: { [weak self] in
                     self?.forceQuit = true
                     NSApp.terminate(nil)
@@ -194,5 +220,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             qaHarness = harness
             Task { await harness.run() }
         }
+        return next
     }
 }

@@ -8,7 +8,9 @@ import LecternCore
 /// window's content view (no screen-recording permission needed).
 @MainActor
 final class QAHarness {
-    private let controller: PresentationController
+    /// Replaced by the new controller after an `open:` step swaps the deck.
+    private var controller: PresentationController
+    private let openDocument: (URL) -> PresentationController?
     private let steps: [QAStep]
     private let outDir: URL
     private let quitWhenDone: Bool
@@ -41,8 +43,10 @@ final class QAHarness {
         quitWhenDone: Bool,
         activeModal: @escaping () -> Modal?,
         openPanel: @escaping () -> Void,
+        openDocument: @escaping (URL) -> PresentationController?,
         quit: @escaping () -> Void
     ) {
+        self.openDocument = openDocument
         self.activeModal = activeModal
         self.openPanel = openPanel
         self.controller = controller
@@ -114,6 +118,16 @@ final class QAHarness {
                 // Blocks in `runModal` until the watcher timer has recorded the panel and cancelled it.
                 openPanel()
                 qaPrint("openpanel done")
+            case .open(let path):
+                // Same path as File > Open, replace confirmation included (answered by an `alert:` step).
+                if let next = openDocument(URL(fileURLWithPath: path)) {
+                    controller = next
+                    controller.videoController?.qaCaptureEnabled = true
+                    await controller.settleRendering()
+                    qaPrint("open replaced deck with \(path)")
+                } else {
+                    qaPrint("open kept the current deck (\(path) not opened)")
+                }
             case .quit:
                 finish()
                 return

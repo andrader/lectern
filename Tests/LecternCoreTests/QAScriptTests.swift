@@ -39,7 +39,13 @@ struct QAScriptTests {
         #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter:10")) { try QAScript.parse("resize:presenter:10") }
     }
 
-    @Test func alertStep() throws {
+    @Test func openStepTakesAnAbsolutePath() throws {
+        #expect(try QAScript.parse("open:/tmp/b/deck.pdf,quit") == [.open("/tmp/b/deck.pdf"), .quit])
+        #expect(throws: QAScriptError.missingArgument("open")) { try QAScript.parse("open:") }
+        #expect(throws: QAScriptError.badArgument(step: "open", value: "rel.pdf")) { try QAScript.parse("open:rel.pdf") }
+    }
+
+    @Test func alertStep()throws {
         #expect(try QAScript.parse("alert:cancel,alert:CONFIRM") == [.alert(confirm: false), .alert(confirm: true)])
         #expect(throws: QAScriptError.missingArgument("alert")) { try QAScript.parse("alert") }
         #expect(throws: QAScriptError.badArgument(step: "alert", value: "maybe")) { try QAScript.parse("alert:maybe") }

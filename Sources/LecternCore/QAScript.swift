@@ -27,6 +27,8 @@ public enum QAStep: Equatable, Sendable {
     case alert(confirm: Bool)
     /// Runs the File > Open code path; the QA watcher records the panel's visibility and cancels it.
     case openPanel
+    /// Opens the PDF at this absolute path through the same replace path as File > Open (`open:/abs/deck.pdf`).
+    case open(String)
     case quit
 }
 
@@ -124,6 +126,10 @@ public enum QAScript {
                 throw .badArgument(step: "resize", value: argument)
             }
             return .resize(target, width: w, height: h)
+        case "open":
+            guard let argument, !argument.isEmpty else { throw .missingArgument("open") }
+            guard argument.hasPrefix("/") else { throw .badArgument(step: "open", value: argument) }
+            return .open(argument)
         case "nextlogical" where argument == nil:
             return .nextLogical
         case "prevlogical" where argument == nil, "previouslogical" where argument == nil:

@@ -41,6 +41,7 @@ Options (the same for the shim and the binary):
 |---|---|
 | `--windowed` | Keep both windows as normal windows even when a second display is attached |
 | `--page N` | Start at page N (1-based; an out-of-range value prints a warning to stderr and is clamped to the first or last page) |
+| `--timings` | Write the slide timings CSV when this run ends (see "Slide timings"); this run only, the stored menu choice is not changed |
 | `--help` | Show usage |
 | `--version` | Show the version |
 
@@ -85,6 +86,21 @@ Navigation is by physical page: every PDF page, including overlay (build) pages,
 ## Presenter console
 
 Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer. The layout adapts from the minimum window size (900x560) up to 4K, and to 4:3, 16:9 or portrait decks: the current slide is centred, the next slide is capped at 45% of the column height, and the notes keep a minimum height. Pages with a `/Rotate` entry are displayed rotated, and video link rectangles follow the rotation.
+
+### Slide timings
+
+Next to the total timer the console shows `slide MM:SS` (the same format as the timer, `H:MM:SS` from one hour): how long the current logical slide has been shown while the timer ran (overlay/build pages of one slide count together, and the value includes earlier visits to that slide). It updates with the timer and when you change page. Time counts only while the timer is running; Pause stops it, and Timer > Reset (or the Reset button) clears all slide timings and visits. A visit is a contiguous stretch of counted time on one slide; coming back to a slide later is a new visit, and pausing and resuming on the same slide is not.
+
+Recording to a file is off by default. Turn it on for one run with `--timings` (the `lectern` shim passes it through), or permanently with Timer > Record Slide Timings (a checkmark item, remembered in the app's preferences; `--timings` does not change it). When on, Lectern writes `<deck>.timings-YYYYMMDD-HHMMSS.csv` (local time) next to the PDF on quit and before File > Open or a Dock drop replaces the deck, e.g. `main.pdf` gives `main.timings-20261208-141500.csv`. An existing file is never overwritten: a clash gets `-2`, `-3`... before `.csv`. Nothing is written if the timer never ran (no slide has time or visits). If the folder is not writable the error is logged and printed to stderr and quitting goes on.
+
+```
+slide label,first page,pages,seconds,visits
+1,1,1,72.4,1
+2,2,3,95.0,2
+total,,4,167.4,3
+```
+
+One row per logical slide shown at least once, in deck order: the label of its first page (as in the slide counter), that page's 1-based number, the number of pages in the slide, seconds with one decimal, and visits. The total row sums the rounded values shown in the rows. If the first page of a slide is hidden in the pdfpc file, the label and first page are those of its first visible page (pages still counts every page of the slide). Labels with a comma, quote or newline are quoted per RFC 4180. The last row sums pages, seconds and visits of the listed rows. The path is printed as `LECTERN: wrote timings <path>` on stderr. No keys changed.
 
 ## Notes and page metadata
 
@@ -179,7 +195,8 @@ Steps:
 | `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
 | `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
 | `alert:confirm`, `alert:cancel` | Answer the quit confirmation (the normal blocking alert; a run-loop timer presses the button). The step waits up to 2 s for the alert to appear. The state file records `alertShown`, `alertTitle` and an `alert` object with the alert's window level, visibility and whether it is above the audience window |
-| `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `open:<absolute pdf path>` | Open that PDF through the same path as File > Open, including the "Replace the running presentation?" confirmation while presenting (answer it with a following `alert:confirm` or `alert:cancel`). The script continues on the new deck. Use with `--timings` to check that the old deck's timings CSV is written before the replacement |
 | `focus:audience`, `focus:presenter` | Make that window key |
 | `click:video` | Click the centre of the current page's video link |
 | `quit` | Finish and quit |

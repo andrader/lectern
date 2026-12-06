@@ -1,7 +1,7 @@
 #!/bin/bash
 # lectern: command-line launcher for Lectern.app.
 #
-#   lectern deck.pdf [--windowed] [--page N]
+#   lectern deck.pdf [--windowed] [--page N] [--timings]
 #   lectern --help | --version
 #
 # The deck is resolved to an absolute path and the app is started with `open -n -a <app> --args ...`, so
@@ -29,9 +29,14 @@ find_app() {
     return 1
 }
 
+DRY_RUN="${LECTERN_SHIM_DRY_RUN:-}"
 if ! APP="$(find_app)"; then
-    echo "lectern: Lectern.app not found (looked in ~/Applications, /Applications and the repo build/); run 'make install'" >&2
-    exit 1
+    if [[ -n "$DRY_RUN" ]]; then
+        APP="Lectern.app"  # dry run (tests) does not need an installed app
+    else
+        echo "lectern: Lectern.app not found (looked in ~/Applications, /Applications and the repo build/); run 'make install'" >&2
+        exit 1
+    fi
 fi
 BIN="$APP/Contents/MacOS/Lectern"
 
@@ -43,8 +48,8 @@ while [[ $# -gt 0 ]]; do
             # Run the binary directly: it prints and exits without touching AppKit.
             exec "$BIN" "$1"
             ;;
-        --windowed)
-            passthrough+=("--windowed")
+        --windowed | --timings)
+            passthrough+=("$1")
             ;;
         --page)
             if [[ $# -lt 2 ]]; then
@@ -83,6 +88,11 @@ if [[ -n "$pdf" ]]; then
 fi
 args+=(${passthrough[@]+"${passthrough[@]}"})
 
+if [[ -n "$DRY_RUN" ]]; then
+    # One word per line, for tests: the `open` command that would run.
+    printf '%s\n' open -n -a "$APP" ${args[@]+"--args" "${args[@]}"}
+    exit 0
+fi
 if [[ ${#args[@]} -gt 0 ]]; then
     exec open -n -a "$APP" --args "${args[@]}"
 fi

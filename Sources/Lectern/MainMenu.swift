@@ -52,6 +52,10 @@ enum MainMenu {
         let timer = submenu(in: main, title: "Timer")
         addCommand("Start / Pause (P)", .toggleTimer, to: timer, target: target)
         addCommand("Reset", .resetTimer, to: timer, target: target)  // no key equivalent: too easy to hit by accident
+        timer.addItem(.separator())
+        let record = NSMenuItem(title: "Record Slide Timings", action: #selector(AppDelegate.toggleRecordTimings(_:)), keyEquivalent: "")
+        record.target = target
+        timer.addItem(record)
 
         // Window
         let window = submenu(in: main, title: "Window")
