@@ -22,6 +22,16 @@ make clean      # move build/ and .build/ aside into $TMPDIR/lectern-removed-YYY
 
 `make install` moves an existing `~/Applications/Lectern.app` to `$TMPDIR/lectern-removed-YYYYMMDD/` before copying the new one. The `lectern` command is only installed when `~/.local/bin` exists; otherwise `make install` tells you how to create it and add it to your `PATH`.
 
+### Releases
+
+Pushing a tag `vMAJOR.MINOR.PATCH` runs `.github/workflows/release.yml`: it takes the version from the tag (written into `Version.swift` and, through `LECTERN_VERSION`, into `Info.plist`), runs the tests, builds the app and publishes `Lectern-vX.Y.Z.zip` as a GitHub Release.
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The build is Apple Silicon only and ad-hoc signed, not notarized: after downloading, open it the first time with right-click > Open (or `xattr -dr com.apple.quarantine Lectern.app`).
+
 ## Running
 
 ```sh

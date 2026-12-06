@@ -8,7 +8,8 @@ cd "$ROOT"
 
 APP="build/Lectern.app"
 BIN=".build/release/Lectern"
-VERSION="$(sed -n 's/.*current = "\(.*\)".*/\1/p' Sources/LecternCore/Version.swift)"
+# LECTERN_VERSION (set by the release workflow from the git tag) wins over Version.swift.
+VERSION="${LECTERN_VERSION:-$(sed -n 's/.*current = "\(.*\)".*/\1/p' Sources/LecternCore/Version.swift)}"
 VERSION="${VERSION:-0.0.0}"
 
 if [[ ! -x "$BIN" ]]; then
