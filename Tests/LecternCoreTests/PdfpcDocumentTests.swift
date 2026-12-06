@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -36,16 +37,21 @@ import Testing
         let url = URL(fileURLWithPath: Self.realDeckSidecar)
         let data = try Data(contentsOf: url)
         #expect(data.count > 1000)
+        // The deck is still being edited, so check its shape, not fixed page numbers.
         let doc = try #require(PdfpcDocument.parse(data: data))
-        #expect(doc.pages.count == 100)
-        #expect(doc.pages[10]?.note?.hasPrefix("Why replace the log-likelihood") == true)
-        #expect(doc.pages[51]?.label == "52")
-        #expect(doc.pages[52]?.label == "52")
         let pdf = URL(fileURLWithPath: Self.realDeckPDF)
-        #expect(PdfpcDocument.load(forPDF: pdf)?.pages.count == 100)
-        let overlays = PdfpcDocument.derivedOverlays(of: doc, pageCount: 100)
-        #expect(overlays[51] == 0)
-        #expect(overlays[52] >= 1)
+        let pageCount = try #require(CGPDFDocument(pdf as CFURL)?.numberOfPages)
+        #expect(pageCount > 0)
+        #expect(doc.pages.count == pageCount)
+        #expect(PdfpcDocument.load(forPDF: pdf)?.pages.count == pageCount)
+        #expect(doc.pages.values.contains { ($0.note ?? "").isEmpty == false })
+        let overlays = PdfpcDocument.derivedOverlays(of: doc, pageCount: pageCount)
+        #expect(overlays.count == pageCount)
+        for index in 1..<pageCount {
+            guard let label = doc.pages[index]?.label, !label.isEmpty,
+                  doc.pages[index - 1]?.label == label else { continue }
+            #expect(overlays[index] >= 1, "page \(index) repeats label \(label)")
+        }
     }
 
     @Test func toleratesBOMAndTrailingNewline() {
