@@ -4,6 +4,22 @@ Lectern is a small native macOS PDF presenter, a replacement for pdfpc. It shows
 
 It is aimed at decks produced by Typst and Touying (pdfpc sidecar notes, overlays, local video links) but works with any PDF.
 
+## Screenshots
+
+The presenter console: current slide, next slide, speaker notes from the pdfpc sidecar, the slide counter, the talk timer with the current slide's time, and the clock.
+
+![Presenter console on a build slide](docs/screenshots/presenter.png)
+
+A local video linked from the slide plays inline, in both windows. Sound comes only from the audience window, and the counter shows the slide label next to the physical page, as in `5 (p 7)`.
+
+![Presenter console playing an inline video](docs/screenshots/presenter-video.png)
+
+The audience window shows only the slide, letterboxed:
+
+![Audience window playing the same video](docs/screenshots/audience-video.png)
+
+These come from the test deck in `TestFixtures/`, captured with the QA harness (`shot:` step).
+
 ## Requirements
 
 - macOS 14 or later
