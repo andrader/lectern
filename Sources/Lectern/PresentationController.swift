@@ -31,6 +31,8 @@ struct PresentationChange: OptionSet, Sendable {
     static let timer = PresentationChange(rawValue: 1 << 2)
     static let notesFont = PresentationChange(rawValue: 1 << 3)
     static let goto = PresentationChange(rawValue: 1 << 4)
+    /// The deck was replaced (reload): page geometry, counts and notes may all differ.
+    static let deck = PresentationChange(rawValue: 1 << 5)
     static let all: PresentationChange = [.page, .blackout, .timer, .notesFont, .goto]
 }
 
@@ -62,7 +64,10 @@ final class PresentationController {
     static let notesFontStep = 2.0
     static let navigationThrottle: TimeInterval = 0.030
 
-    let deck: Deck
+    /// The deck on screen; replaced in place by `replaceDeck` when the files change on disk.
+    private(set) var deck: Deck
+    /// How many times the deck was replaced by a reload.
+    private(set) var reloadCount = 0
     let windowed: Bool
     let cache: RenderCache
     private(set) var navigator: Navigator
@@ -90,7 +95,7 @@ final class PresentationController {
     init(deck: Deck, windowed: Bool, startPage: Int?) {
         self.deck = deck
         self.windowed = windowed
-        cache = RenderCache(url: deck.url)
+        cache = RenderCache(data: deck.data)
         var nav = Navigator(map: deck.overlayMap)
         if let startPage {
             if startPage < 1 || startPage > deck.pageCount {
@@ -330,6 +335,35 @@ final class PresentationController {
         _ = videoController?.handleClick(pageIndex: pageIndex, pointInPage: pointInPage)
     }
 
+    // MARK: - Reload
+
+    /// Swaps in a freshly loaded deck (the PDF or its pdfpc file changed on disk) without touching windows,
+    /// blackout, notes size or the timer. The physical page is kept (clamped to the new last page, moved to the
+    /// nearest visible one), a playing video stops, the render cache starts over. Slide timings continue when
+    /// the page count is unchanged; otherwise the session is finished (final write) and a new one starts at
+    /// the current page with the timer state carried over.
+    func replaceDeck(_ new: Deck, at now: Date = Date()) {
+        let plan = ReloadPolicy.timings(oldPageCount: deck.pageCount, newPageCount: new.pageCount)
+        if plan == .restart {
+            recordTimings(final: true, at: now)  // still the old deck's rows and labels
+            timingsLog.endSession()
+            timings = SlideTimingAccumulator()
+        }
+        videoController?.stop()
+        let page = ReloadPolicy.pageIndex(previous: navigator.current, map: new.overlayMap)
+        deck = new
+        navigator = Navigator(map: new.overlayMap, start: page)
+        cache.replaceDocument(data: new.data)
+        timings.pageChanged(to: page, slideStart: new.overlayMap.logicalSlideStart(of: page), at: now)
+        if plan == .restart, timer.state == .running { timings.start(at: now) }
+        reloadCount += 1
+        switchStart = .now
+        lastSwitchMs = nil
+        updatePrefetch()
+        notify([.deck, .page])
+        if plan == .keep, timer.state == .running { recordTimings(at: now) }
+    }
+
     // MARK: - Page changes
 
     private func didNavigate(_ moved: Bool) {
@@ -384,6 +418,8 @@ final class PresentationController {
             "counter": s.counter,
             "counterText": "\(s.counter) / \(s.total)",
             "total": s.total,
+            "pageCount": deck.pageCount,
+            "reloadCount": reloadCount,
             "note": s.note,
             "blackout": s.blackout,
             "timerState": "\(s.timerState)",

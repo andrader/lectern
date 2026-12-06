@@ -51,6 +51,12 @@ struct TimingsFlagTests {
         #expect(words.prefix(3) == ["open", "-n", "-a"])
     }
 
+    @Test func shimPassesNoReloadThrough() throws {
+        let words = try shimCommand(["--no-reload", "--windowed"])
+        let args = try #require(words.firstIndex(of: "--args").map { Array(words[($0 + 1)...]) })
+        #expect(args == ["--no-reload", "--windowed"])
+    }
+
     @Test func shimPassesTimingsWithPdfFirst() throws {
         let package = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

@@ -7,20 +7,34 @@ enum DeckError: Error, CustomStringConvertible {
     case cannotOpen(URL)
     case locked(URL)
     case empty(URL)
+    case incomplete(URL)
+    case sidecarInvalid(URL)
 
     var description: String {
         switch self {
         case .cannotOpen(let url): "Cannot open \(url.path) as a PDF document."
         case .locked(let url): "\(url.lastPathComponent) is password protected."
         case .empty(let url): "\(url.lastPathComponent) has no pages."
+        case .incomplete(let url): "\(url.lastPathComponent) looks incomplete (no %%EOF at the end); still being written?"
+        case .sidecarInvalid(let url):
+            "\(PdfpcDocument.sidecarURL(forPDF: url).lastPathComponent) cannot be read or parsed; still being written?"
         }
     }
 }
 
 /// Everything known about the opened PDF. PDFKit objects are only touched at load time and on the main actor.
+///
+/// The PDF is read into memory once (`data`): the page document, the link scan and the renderers are all built
+/// from those bytes, so overwriting the file on disk while presenting cannot affect what is shown.
 @MainActor
 final class Deck {
     let url: URL
+    /// The PDF's bytes as read at load time.
+    let data: Data
+    /// What the PDF and its pdfpc file looked like (on disk) just before they were read.
+    let loadedState: DeckFilesState
+    /// The pdfpc sidecar's bytes (nil when absent or unusable).
+    let sidecarData: Data?
     let pageCount: Int
     let pdfpc: PdfpcDocument?
     let labels: PageLabelProvider
@@ -32,15 +46,31 @@ final class Deck {
 
     var title: String { url.deletingPathExtension().lastPathComponent }
 
-    init(url: URL) throws {
-        guard let document = PDFDocument(url: url) else { throw DeckError.cannotOpen(url) }
+    /// `requireComplete` (used by reloads) rejects data without a trailing `%%EOF`: a PDF that is still being
+    /// written can open with only some of its pages.
+    init(url: URL, requireComplete: Bool = false) throws {
+        let state = DeckFilesState.capture(pdf: url)  // before reading, so a later change is noticed
+        guard let bytes = try? Data(contentsOf: url) else { throw DeckError.cannotOpen(url) }
+        if requireComplete, !PDFCompleteness.looksComplete(bytes) { throw DeckError.incomplete(url) }
+        guard let document = PDFDocument(data: bytes) else { throw DeckError.cannotOpen(url) }
         if document.isLocked, !document.unlock(withPassword: "") { throw DeckError.locked(url) }
         guard document.pageCount > 0 else { throw DeckError.empty(url) }
         self.url = url
+        data = bytes
+        loadedState = state
         let count = document.pageCount
         pageCount = count
 
-        let sidecar = PdfpcDocument.load(forPDF: url)?.restricted(toPageCount: count)
+        let sidecarRead = PdfpcDocument.read(forPDF: url)
+        if !ReloadPolicy.acceptsSidecar(sidecarRead, isReload: requireComplete) { throw DeckError.sidecarInvalid(url) }
+        var sidecarDoc: PdfpcDocument?
+        if case .loaded(let doc, let raw) = sidecarRead {
+            sidecarDoc = doc
+            sidecarData = raw
+        } else {
+            sidecarData = nil
+        }
+        let sidecar = sidecarDoc?.restricted(toPageCount: count)
         pdfpc = sidecar
         labels = PageLabelProvider(
             pageCount: count,
@@ -55,7 +85,7 @@ final class Deck {
             annotationNotes: PdfAnnotationExtractor.textNotes(from: document),
             overlays: overlays
         )
-        videoLinks = PdfLinkScanner.videoLinks(from: document, pdfURL: url)
+        videoLinks = PdfLinkScanner.videoLinks(data: bytes, pdfURL: url)
         pageGeometries = (0..<count).map { index in
             guard let page = document.page(at: index) else { return Self.fallbackGeometry }
             return PageGeometry(cropBox: page.bounds(for: .cropBox), rotation: page.rotation)

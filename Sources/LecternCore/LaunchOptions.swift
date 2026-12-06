@@ -20,11 +20,14 @@ public struct LaunchOptions: Equatable, Sendable {
     public var showVersion: Bool
     /// `--timings`: write the slide timings CSV for this run, whatever the stored menu preference says.
     public var timings: Bool
+    /// `--no-reload`: do not watch the PDF and its pdfpc file for changes on disk (watching is on by default).
+    public var noReload: Bool
 
     public init(
         pdfPath: String? = nil,
         windowed: Bool = false,
         timings: Bool = false,
+        noReload: Bool = false,
         page: Int? = nil,
         qaScript: [QAStep]? = nil,
         qaOut: URL? = nil,
@@ -35,6 +38,7 @@ public struct LaunchOptions: Equatable, Sendable {
         self.pdfPath = pdfPath
         self.windowed = windowed
         self.timings = timings
+        self.noReload = noReload
         self.page = page
         self.qaScript = qaScript
         self.qaOut = qaOut
@@ -51,6 +55,7 @@ public struct LaunchOptions: Equatable, Sendable {
           --windowed      Keep both windows windowed (no full-screen audience window)
           --page N        Start at page N (1-based)
           --timings       Write a slide timings CSV next to the PDF when quitting (this run only)
+          --no-reload     Do not reload the deck when the PDF or its .pdfpc file changes on disk
           --help          Show this help
           --version       Show the version
         """
@@ -114,6 +119,8 @@ public struct LaunchOptions: Equatable, Sendable {
                     options.windowed = true
                 case "--timings":
                     options.timings = true
+                case "--no-reload":
+                    options.noReload = true
                 case "--help":
                     options.showHelp = true
                 case "--version":

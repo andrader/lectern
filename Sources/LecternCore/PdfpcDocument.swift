@@ -117,17 +117,32 @@ public struct PdfpcDocument: Equatable, Sendable {
 
     /// Loads the sidecar next to `pdf`. Returns `nil` when it is missing, unreadable or invalid (logged, never throws).
     public static func load(forPDF pdf: URL) -> PdfpcDocument? {
+        if case .loaded(let doc, _) = read(forPDF: pdf) { return doc }
+        return nil
+    }
+
+    /// The result of reading the sidecar next to a PDF.
+    public enum SidecarRead: Equatable, Sendable {
+        /// There is no sidecar file.
+        case absent
+        /// Parsed; the raw bytes are kept to tell whether it changed.
+        case loaded(PdfpcDocument, Data)
+        /// The file exists but cannot be read or parsed (a typo, or still being written).
+        case broken
+    }
+
+    public static func read(forPDF pdf: URL) -> SidecarRead {
         let url = sidecarURL(forPDF: pdf)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path) else { return .absent }
         guard let data = try? Data(contentsOf: url) else {
             log.error("cannot read \(url.path, privacy: .public)")
-            return nil
+            return .broken
         }
         guard let doc = parse(data: data) else {
             log.error("invalid pdfpc file \(url.path, privacy: .public)")
-            return nil
+            return .broken
         }
-        return doc
+        return .loaded(doc, data)
     }
 
     /// Copy without entries whose index is outside `0..<pageCount`.

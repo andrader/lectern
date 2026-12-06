@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var pendingURLs: [URL] = []
     private var firstDocumentOpened = false
     private var qaHarness: QAHarness?
+    private var reloader: DeckReloader?
     /// Set when the app must quit without asking (QA `quit`, confirmed alert).
     var forceQuit = false
 
@@ -87,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        reloader?.stop()
         controller?.finishTimings()
         keyHandler.uninstall()
         controller?.shutdown()
@@ -189,6 +191,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         firstDocumentOpened = true
         // Shut the old presentation down first: its close must not reset the presentation options (Dock and
         // menu bar hiding) that the new full-screen audience window is about to set.
+        reloader?.stop()
+        reloader = nil
         controller?.finishTimings()
         controller?.shutdown()
         controller = nil
@@ -202,6 +206,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         next.recordingEnabled = { [weak self] in self?.timingsEnabled ?? false }
         keyHandler.controller = next
         next.start()
+        if !options.noReload {
+            let watcher = DeckReloader(controller: next)
+            reloader = watcher
+            watcher.start()
+        }
         NSApp.activate()
 
         if first, let script = options.qaScript {

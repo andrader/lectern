@@ -52,6 +52,7 @@ Options (the same for the shim and the binary):
 | `--windowed` | Keep both windows as normal windows even when a second display is attached |
 | `--page N` | Start at page N (1-based; an out-of-range value prints a warning to stderr and is clamped to the first or last page) |
 | `--timings` | Write the slide timings CSV when this run ends (see "Slide timings"); this run only, the stored menu choice is not changed |
+| `--no-reload` | Do not reload the deck when the PDF or its `.pdfpc` file changes on disk (see "Auto-reload") |
 | `--help` | Show usage |
 | `--version` | Show the version |
 
@@ -111,6 +112,19 @@ total,,4,167.4,3
 ```
 
 One row per logical slide shown at least once, in deck order: the label of its first page (as in the slide counter), that page's 1-based number, the number of pages in the slide, seconds with one decimal, and visits. The total row sums the rounded values shown in the rows. If the first page of a slide is hidden in the pdfpc file, the label and first page are those of its first visible page (pages still counts every page of the slide). Labels with a comma, quote or newline are quoted per RFC 4180. The last row sums pages, seconds and visits of the listed rows. The path is printed as `LECTERN: wrote timings <path>` on stderr. No keys changed.
+
+## Auto-reload
+
+Lectern watches the PDF and its `.pdfpc` sidecar and picks up a new version by itself, so you can keep recompiling with `typst compile` or `typst watch` while the deck is open. In-place writes, atomic replacement (write to a temp file, rename over), delete and recreate, and the `.pdfpc` file appearing, changing or disappearing are all handled.
+
+- **When:** after a change, the files must stay unchanged (same size and modification time) for about 300 ms before Lectern loads them. If the new PDF cannot be opened, has no pages, or looks half-written (no `%%EOF` at its end), the old deck stays on screen and loading is retried a few times over the next few seconds, then again at the next change. Each failed change is reported once (log and stderr), and Lectern never shows a blank deck.
+- **Broken `.pdfpc`:** if the sidecar exists but cannot be read or parsed (half-written, a JSON typo), the reload counts as failed: the old deck, with its notes, stays and it is retried like a bad PDF. (Opening a deck at launch still tolerates a broken sidecar.)
+- **Nothing changed:** if the files were only touched or re-saved (a sync client, an editor) and the PDF and `.pdfpc` bytes are identical, nothing is reloaded: no video stops, the notes do not move.
+- **The shown deck is immune to the file:** the PDF is read into memory when it is loaded and rendered from those bytes, so overwriting or deleting the file mid-talk cannot corrupt what is on screen.
+- **What is kept:** the current physical page (clamped to the new last page, and moved to the nearest visible page if it is hidden in the new `.pdfpc`), window frames, full-screen state, blackout, notes size and the presentation timer. A playing video stops. Notes, labels, the counter, the next-slide preview and video links are refreshed, and the render cache starts over. The notes scroll position is kept when the page stays the same. There is no confirmation and no new window.
+- **Slide timings:** if the new deck has the same number of pages, the timings keep accumulating (same session, same CSV file). If the page count changed, the current timings session is finished (final CSV write when recording is on) and a new one starts at the current page, with the timer state carried over, so it goes to a new CSV file.
+- Each reload prints `LECTERN: reloaded <file> (<n> pages) in <ms> ms` on stderr (the time spent loading and swapping, on the main thread); a failed attempt prints `lectern: reload of <file> failed: <reason>; keeping the current deck` once per change.
+- **Off:** `--no-reload` (the shim passes it through). Opening another document with File > Open starts watching that one instead.
 
 ## Notes and page metadata
 
@@ -205,7 +219,7 @@ Steps:
 | `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
 | `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
 | `alert:confirm`, `alert:cancel` | Answer the quit confirmation (the normal blocking alert; a run-loop timer presses the button). The step waits up to 2 s for the alert to appear. The state file records `alertShown`, `alertTitle` and an `alert` object with the alert's window level, visibility and whether it is above the audience window |
-| `state[:name]` | Write `<name>.json` (page, label, counter, note, blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `state[:name]` | Write `<name>.json` (page, label, counter, note, `pageCount`, `reloadCount` (how many auto-reloads happened), blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
 | `resettimer` | Timer > Reset (the timer has no reset key) |
 | `open:<absolute pdf path>` | Open that PDF through the same path as File > Open, including the "Replace the running presentation?" confirmation while presenting (answer it with a following `alert:confirm` or `alert:cancel`). The script continues on the new deck. Use with `--timings` to check that the old deck's timings CSV is written before the replacement |
 | `focus:audience`, `focus:presenter` | Make that window key |

@@ -29,8 +29,9 @@ struct RenderedPage: @unchecked Sendable {
 actor PageRenderer {
     private let document: CGPDFDocument?
 
-    init(url: URL) {
-        let doc = CGPDFDocument(url as CFURL)
+    /// Built from the PDF's bytes, not its file, so the file can change on disk while this renderer lives.
+    init(data: Data) {
+        let doc = CGDataProvider(data: data as CFData).flatMap { CGPDFDocument($0) }
         if let doc, doc.isEncrypted, !doc.isUnlocked {
             _ = doc.unlockWithPassword("")
         }

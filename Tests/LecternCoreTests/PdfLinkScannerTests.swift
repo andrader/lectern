@@ -34,6 +34,14 @@ struct PdfLinkScannerTests {
         try #require(PDFDocument(url: url))
     }
 
+    @Test("rawLinks(data:) finds the same links as the file-based scan")
+    func linksFromMemoryMatchTheFile() throws {
+        let url = TestFixturePaths.deckPDF
+        let data = try Data(contentsOf: url)
+        #expect(PdfLinkScanner.rawLinks(data: data) == PdfLinkScanner.rawLinks(pdfURL: url))
+        #expect(!PdfLinkScanner.videoLinks(data: data, pdfURL: url).isEmpty)
+    }
+
     @Test("deck.pdf: Typst video link is found with a sizeable rect (about 60% of the text width)")
     func deckVideoLink() throws {
         let url = TestFixturePaths.deckPDF

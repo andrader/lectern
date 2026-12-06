@@ -23,7 +23,8 @@ final class AudienceWindowController: NSObject, PresentationObserver, NSWindowDe
         self.controller = controller
         let deck = controller.deck
         slideView = SlideView(cache: controller.cache)
-        slideView.pageGeometryProvider = { [unowned deck] in deck.pageGeometry(at: $0) }
+        // Through the controller, not the deck: the deck is replaced when the files change on disk.
+        slideView.pageGeometryProvider = { [unowned controller] in controller.deck.pageGeometry(at: $0) }
         window = AudienceWindow(
             contentRect: NSRect(origin: .zero, size: Self.defaultSize),
             styleMask: Self.windowedStyle,

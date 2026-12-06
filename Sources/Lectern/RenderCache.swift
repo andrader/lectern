@@ -33,8 +33,11 @@ final class RenderCache {
     private(set) var totalBytes = 0
     private let byteLimit: Int
 
-    private let renderers: [PageRenderer]
+    private var renderers: [PageRenderer]
     private var freeRenderers: [Int]
+    private let rendererCount: Int
+    /// Bumped by `replaceDocument`: results of renders started for an earlier document are discarded.
+    private var generation = 0
     private var inflight: Set<Key> = []
     private var pending: [Key] = []
     private var waiters: [Key: [Waiter]] = [:]
@@ -50,10 +53,27 @@ final class RenderCache {
     private var hits = 0
     private var misses = 0
 
-    init(url: URL, byteLimit: Int = 192_000_000, rendererCount: Int = 2) {
+    init(data: Data, byteLimit: Int = 192_000_000, rendererCount: Int = 2) {
         self.byteLimit = byteLimit
-        renderers = (0..<rendererCount).map { _ in PageRenderer(url: url) }
+        self.rendererCount = rendererCount
+        renderers = (0..<rendererCount).map { _ in PageRenderer(data: data) }
         freeRenderers = Array(0..<rendererCount)
+    }
+
+    /// Switches to a new document: drops every cached image, queued job and waiter, and ignores the results of
+    /// renders still running for the old one. Registered view sizes are kept; the caller sets the prefetch
+    /// pages afterwards and re-requests what its views show.
+    func replaceDocument(data: Data) {
+        generation += 1
+        renderers = (0..<rendererCount).map { _ in PageRenderer(data: data) }
+        freeRenderers = Array(0..<rendererCount)
+        entries = [:]
+        totalBytes = 0
+        inflight = []
+        pending = []
+        waiters = [:]
+        prefetchPages = []
+        pump()  // wakes `waitUntilIdle` callers: nothing is pending any more
     }
 
     var stats: Stats {
@@ -180,14 +200,16 @@ final class RenderCache {
     private func start(_ key: Key) {
         let slot = freeRenderers.removeLast()
         let renderer = renderers[slot]
+        let started = generation
         inflight.insert(key)
         Task { [weak self] in
             let result = await renderer.render(page: key.page, bounds: key.size)
-            self?.finish(key, slot: slot, result: result)
+            self?.finish(key, slot: slot, generation: started, result: result)
         }
     }
 
-    private func finish(_ key: Key, slot: Int, result: RenderedPage?) {
+    private func finish(_ key: Key, slot: Int, generation started: Int, result: RenderedPage?) {
+        guard started == generation else { return }  // rendered from a document that has been replaced
         inflight.remove(key)
         freeRenderers.append(slot)
         if let result {

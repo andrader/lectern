@@ -21,7 +21,10 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
     private let gotoHUD = GotoHUD()
     private let notesScroll: NSScrollView
     private let notesText: NSTextView
+    private var currentAspect: NSLayoutConstraint!
+    private var nextAspect: NSLayoutConstraint!
     private var lastNote = ""
+    private var lastShownPage: Int?
     private var lastState: PresentationState?
     private var ticker: Timer?
     private let clockFormatter: DateFormatter = {
@@ -36,7 +39,8 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         currentView = SlideView(cache: controller.cache)
         nextView = SlideView(cache: controller.cache)
         for view in [currentView, nextView] {
-            view.pageGeometryProvider = { [unowned deck] in deck.pageGeometry(at: $0) }
+            // Through the controller, not the deck: the deck is replaced when the files change on disk.
+            view.pageGeometryProvider = { [unowned controller] in controller.deck.pageGeometry(at: $0) }
             view.translatesAutoresizingMaskIntoConstraints = false
         }
         notesScroll = NSTextView.scrollableTextView()
@@ -100,6 +104,22 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         notesScroll.translatesAutoresizingMaskIntoConstraints = false
     }
 
+    /// Height/width of the first page: the slide views keep this aspect.
+    private static func aspect(of deck: Deck) -> CGFloat {
+        let size = deck.pageGeometry(at: 0).displaySize
+        return size.height / max(size.width, 1)
+    }
+
+    /// A reloaded deck may have another page shape: the views' aspect constraints follow it.
+    private func updateAspect(for deck: Deck) {
+        let aspect = Self.aspect(of: deck)
+        guard abs(aspect - currentAspect.multiplier) > 0.0001 else { return }
+        NSLayoutConstraint.deactivate([currentAspect, nextAspect])
+        currentAspect = currentView.heightAnchor.constraint(equalTo: currentView.widthAnchor, multiplier: aspect)
+        nextAspect = nextView.heightAnchor.constraint(equalTo: nextView.widthAnchor, multiplier: aspect)
+        NSLayoutConstraint.activate([currentAspect, nextAspect])
+    }
+
     private func buildLayout(in root: NSView, deck: Deck) {
         let margin: CGFloat = 16
         let stage = NSView()
@@ -125,8 +145,9 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         endLabel.translatesAutoresizingMaskIntoConstraints = false
         endLabel.isHidden = true
 
-        let size = deck.pageGeometry(at: 0).displaySize
-        let aspect = size.height / max(size.width, 1)
+        let aspect = Self.aspect(of: deck)
+        currentAspect = currentView.heightAnchor.constraint(equalTo: currentView.widthAnchor, multiplier: aspect)
+        nextAspect = nextView.heightAnchor.constraint(equalTo: nextView.widthAnchor, multiplier: aspect)
 
         // "Fill" preferences stay below the window's size-stay-put priority (500): above it, Auto Layout
         // resizes the window to make them satisfiable instead of fitting the slides into the window.
@@ -164,7 +185,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             currentView.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
             currentView.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor),
             currentView.heightAnchor.constraint(lessThanOrEqualTo: stage.heightAnchor),
-            currentView.heightAnchor.constraint(equalTo: currentView.widthAnchor, multiplier: aspect),
+            currentAspect,
             widthFill, heightFill,
 
             blackoutBadge.topAnchor.constraint(equalTo: currentView.topAnchor, constant: 12),
@@ -179,7 +200,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             nextView.centerXAnchor.constraint(equalTo: rightColumn.centerXAnchor),
             nextView.widthAnchor.constraint(lessThanOrEqualTo: rightColumn.widthAnchor),
             nextView.heightAnchor.constraint(lessThanOrEqualTo: rightColumn.heightAnchor, multiplier: 0.45),
-            nextView.heightAnchor.constraint(equalTo: nextView.widthAnchor, multiplier: aspect),
+            nextAspect,
             nextWidthFill, notesMinHeight,
             endLabel.centerXAnchor.constraint(equalTo: nextView.centerXAnchor),
             endLabel.centerYAnchor.constraint(equalTo: nextView.centerYAnchor),
@@ -206,6 +227,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
     func presentationDidChange(_ state: PresentationState, change: PresentationChange) {
         lastState = state
+        if change.contains(.deck) { updateAspect(for: controller.deck) }
         if change.contains(.page) {
             currentView.setPage(state.current)
             nextView.setPage(state.preview)
@@ -214,7 +236,8 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             counter.set(counter: state.counter, total: state.total)
         }
         if change.contains(.page) || change.contains(.notesFont) {
-            setNotes(state.note, size: state.notesFontSize, resetScroll: change.contains(.page))
+            setNotes(state.note, size: state.notesFontSize, resetScroll: change.contains(.page) && !(change.contains(.deck) && state.current == lastShownPage))
+            lastShownPage = state.current
             notesCaption.stringValue = "NOTES  -  \(Int(state.notesFontSize)) pt"
         }
         if change.contains(.blackout) {

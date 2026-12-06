@@ -17,6 +17,21 @@ public enum PdfLinkScanner {
         return rawLinks(cgDocument: document)
     }
 
+    /// All link annotations of a PDF held in memory (immune to the file changing on disk).
+    public static func rawLinks(data: Data) -> [RawLink] {
+        guard let provider = CGDataProvider(data: data as CFData), let document = CGPDFDocument(provider) else { return [] }
+        return rawLinks(cgDocument: document)
+    }
+
+    /// Video links of a PDF held in memory; `pdfURL` is only used to resolve relative link targets.
+    public static func videoLinks(
+        data: Data,
+        pdfURL: URL,
+        fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }
+    ) -> [Int: [VideoLink]] {
+        videoLinks(resolving: rawLinks(data: data), pdfURL: pdfURL, fileExists: fileExists)
+    }
+
     /// Same as `rawLinks(pdfURL:)`. Uses the file on disk; `PDFDocument.dataRepresentation()` is only used
     /// when that file does not exist (PDFKit's re-serialisation drops Launch actions).
     @MainActor
