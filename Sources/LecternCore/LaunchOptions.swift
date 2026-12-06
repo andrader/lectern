@@ -54,7 +54,7 @@ public struct LaunchOptions: Equatable, Sendable {
         Options:
           --windowed      Keep both windows windowed (no full-screen audience window)
           --page N        Start at page N (1-based)
-          --timings       Write a slide timings CSV next to the PDF when quitting (this run only)
+          --timings       Record slide timings to a CSV next to the PDF as you go (this run only)
           --no-reload     Do not reload the deck when the PDF or its .pdfpc file changes on disk
           --help          Show this help
           --version       Show the version
