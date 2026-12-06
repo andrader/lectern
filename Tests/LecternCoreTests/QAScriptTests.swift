@@ -39,7 +39,11 @@ struct QAScriptTests {
         #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter:10")) { try QAScript.parse("resize:presenter:10") }
     }
 
-    @Test func openStepTakesAnAbsolutePath() throws {
+    @Test func resetTimerStep() throws {
+        #expect(try QAScript.parse("key:p,resettimer,quit") == [.key("p"), .resetTimer, .quit])
+    }
+
+    @Test func openStepTakesAnAbsolutePath()throws {
         #expect(try QAScript.parse("open:/tmp/b/deck.pdf,quit") == [.open("/tmp/b/deck.pdf"), .quit])
         #expect(throws: QAScriptError.missingArgument("open")) { try QAScript.parse("open:") }
         #expect(throws: QAScriptError.badArgument(step: "open", value: "rel.pdf")) { try QAScript.parse("open:rel.pdf") }

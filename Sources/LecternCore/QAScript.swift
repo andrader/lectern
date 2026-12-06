@@ -27,6 +27,8 @@ public enum QAStep: Equatable, Sendable {
     case alert(confirm: Bool)
     /// Runs the File > Open code path; the QA watcher records the panel's visibility and cancels it.
     case openPanel
+    /// Timer > Reset (it has no key): `resettimer`.
+    case resetTimer
     /// Opens the PDF at this absolute path through the same replace path as File > Open (`open:/abs/deck.pdf`).
     case open(String)
     case quit
@@ -136,6 +138,8 @@ public enum QAScript {
             return .prevLogical
         case "openpanel" where argument == nil:
             return .openPanel
+        case "resettimer" where argument == nil:
+            return .resetTimer
         case "quit" where argument == nil:
             return .quit
         default:

@@ -103,6 +103,7 @@ final class PresentationController {
         }
         navigator = nav
         timings.pageChanged(to: nav.current, slideStart: deck.overlayMap.logicalSlideStart(of: nav.current), at: Date())
+        timingsLog = TimingsLogSession(pdf: deck.url)
         let configured = deck.pdfpc?.noteFontSize ?? Self.defaultNotesFontSize
         notesFontSize = min(Self.maxNotesFontSize, max(Self.minNotesFontSize, configured.rounded()))
     }
@@ -175,18 +176,37 @@ final class PresentationController {
         SlideTimingsCSV.rows(from: timings, at: now, map: deck.overlayMap, labels: deck.labels)
     }
 
-    /// Writes `<deck>.timings-<stamp>.csv` next to the PDF when `enabled` and something was recorded. Failures are
-    /// logged, never thrown: quitting must not be blocked.
-    func writeTimings(enabled: Bool, at now: Date = Date()) {
-        do {
-            if let url = try SlideTimingsCSV.write(rows: timingRows(at: now), forPDF: deck.url, date: now, enabled: enabled) {
-                Log.app.info("wrote timings \(url.path)")
-                printStderr("LECTERN: wrote timings \(url.path)")
+    /// Whether the timings CSV is being recorded (`--timings` or the menu toggle); set by `AppDelegate`.
+    var recordingEnabled: () -> Bool = { false }
+    private var timingsLog: TimingsLogSession
+
+    /// Writes the CSV as we go (see `TimingsLogSession`). Failures are logged once per session, never thrown, and
+    /// never block anything. `final` marks the last write of a session (quit, replacement, reset): it always prints
+    /// the path; other writes only print the first one.
+    private func recordTimings(_ trigger: TimingsLogSession.Trigger = .event, final: Bool = false, at now: Date = Date()) {
+        let outcome = timingsLog.update(rows: timingRows(at: now), enabled: recordingEnabled(), trigger: trigger, now: now)
+        switch outcome {
+        case .skipped:
+            break
+        case .wrote(let url, let isFirst):
+            Log.app.info("wrote timings \(url.path)")
+            if isFirst || final { printStderr("LECTERN: wrote timings \(url.path)") }
+        case .unchanged(let url):
+            if final { printStderr("LECTERN: wrote timings \(url.path)") }
+        case .failed(let message, let shouldLog):
+            if shouldLog {
+                Log.app.error("could not write timings next to \(self.deck.url.path): \(message)")
+                printStderr("lectern: could not write timings next to \(deck.url.path): \(message)")
             }
-        } catch {
-            Log.app.error("could not write timings next to \(self.deck.url.path): \(error.localizedDescription)")
-            printStderr("lectern: could not write timings next to \(deck.url.path): \(error.localizedDescription)")
         }
+    }
+
+    /// Final write before quitting or replacing the deck.
+    func finishTimings(at now: Date = Date()) { recordTimings(final: true, at: now) }
+
+    /// Called by the presenter ticker: a periodic write (every 15 s) while the timer runs.
+    func timingsTick(at now: Date = Date()) {
+        if timer.state == .running { recordTimings(.periodic, at: now) }
     }
 
     // MARK: - Presenting state
@@ -256,9 +276,17 @@ final class PresentationController {
         case .toggleTimer:
             let now = Date()
             timer.toggle(at: now)
-            if timer.state == .running { timings.start(at: now) } else { timings.pause(at: now) }
+            if timer.state == .running {
+                timings.start(at: now)
+            } else {
+                timings.pause(at: now)
+                recordTimings(at: now)
+            }
             notify(.timer)
         case .resetTimer:
+            let now = Date()
+            recordTimings(final: true, at: now)  // the old session ends; the next recorded time starts a new file
+            timingsLog.endSession()
             timer.reset()
             timings.reset()
             notify(.timer)
@@ -307,7 +335,9 @@ final class PresentationController {
     private func didNavigate(_ moved: Bool) {
         guard moved else { return }
         let page = navigator.current
-        timings.pageChanged(to: page, slideStart: deck.overlayMap.logicalSlideStart(of: page), at: Date())
+        let now = Date()
+        timings.pageChanged(to: page, slideStart: deck.overlayMap.logicalSlideStart(of: page), at: now)
+        if timer.state == .running { recordTimings(at: now) }
         switchStart = .now
         lastSwitchMs = nil
         videoController?.stop()

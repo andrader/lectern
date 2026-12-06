@@ -87,7 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        controller?.writeTimings(enabled: timingsEnabled)
+        controller?.finishTimings()
         keyHandler.uninstall()
         controller?.shutdown()
     }
@@ -189,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         firstDocumentOpened = true
         // Shut the old presentation down first: its close must not reset the presentation options (Dock and
         // menu bar hiding) that the new full-screen audience window is about to set.
-        controller?.writeTimings(enabled: timingsEnabled)
+        controller?.finishTimings()
         controller?.shutdown()
         controller = nil
         keyHandler.controller = nil
@@ -199,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             startPage: first ? options.page : nil
         )
         controller = next
+        next.recordingEnabled = { [weak self] in self?.timingsEnabled ?? false }
         keyHandler.controller = next
         next.start()
         NSApp.activate()

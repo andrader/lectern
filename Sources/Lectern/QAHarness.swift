@@ -118,6 +118,8 @@ final class QAHarness {
                 // Blocks in `runModal` until the watcher timer has recorded the panel and cancelled it.
                 openPanel()
                 qaPrint("openpanel done")
+            case .resetTimer:
+                controller.perform(.resetTimer)
             case .open(let path):
                 // Same path as File > Open, replace confirmation included (answered by an `alert:` step).
                 if let next = openDocument(URL(fileURLWithPath: path)) {

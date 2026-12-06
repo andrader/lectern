@@ -70,7 +70,10 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
         // 4 Hz so the displayed seconds never lag the real ones by up to a second.
         let timer = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tick() }
+            MainActor.assumeIsolated {
+                self?.tick()
+                self?.controller.timingsTick()  // periodic CSV write (every 15 s while the timer runs)
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         ticker = timer
