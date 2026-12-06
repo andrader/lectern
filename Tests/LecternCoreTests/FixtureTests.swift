@@ -57,7 +57,8 @@ struct FixtureTests {
     }
 
     @Test("demo.mp4 is small, ~4 s, h264 video plus aac audio")
-    func demoVideo() async throws {
+    // nonisolated: older SDKs (Xcode 16 on CI) reject sending [AVAssetTrack] into the main actor.
+    nonisolated func demoVideo() async throws {
         let attrs = try FileManager.default.attributesOfItem(atPath: TestFixturePaths.demoVideo.path)
         let size = try #require(attrs[.size] as? Int)
         #expect(size > 0 && size < 1_000_000)
