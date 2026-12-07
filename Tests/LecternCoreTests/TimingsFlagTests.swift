@@ -57,6 +57,12 @@ struct TimingsFlagTests {
         #expect(args == ["--no-reload", "--windowed"])
     }
 
+    @Test func shimPassesRemoteFlagsThrough() throws {
+        let words = try shimCommand(["--no-remote", "--remote", "Doosl", "--remote=Other"])
+        let args = try #require(words.firstIndex(of: "--args").map { Array(words[($0 + 1)...]) })
+        #expect(args == ["--no-remote", "--remote", "Doosl", "--remote=Other"])
+    }
+
     @Test func shimPassesWpmAndMarginThrough() throws {
         let words = try shimCommand(["--wpm", "150", "--margin=20", "--margin", "10"])
         let args = try #require(words.firstIndex(of: "--args").map { Array(words[($0 + 1)...]) })

@@ -10,6 +10,7 @@ func describe(_ error: LaunchError) -> String {
     case .unexpectedArgument(let arg): "unexpected argument '\(arg)'"
     case .badWPM(let value): "invalid words per minute '\(value)' (expected a number > 0)"
     case .badMargin(let value): "invalid margin '\(value)' (expected a percentage from 0 to below 100)"
+    case .conflictingRemoteFlags: "--remote and --no-remote cannot be used together"
     }
 }
 

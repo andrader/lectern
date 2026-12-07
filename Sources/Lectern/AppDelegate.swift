@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let options: LaunchOptions
     private let keyHandler = KeyHandler()
+    private lazy var remoteHandler = RemoteHandler(names: options.remoteNames)
     private(set) var controller: PresentationController?
     private var launched = false
     private var pendingURLs: [URL] = []
@@ -26,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         launched = true
         NSApp.mainMenu = MainMenu.build(target: self)
         keyHandler.install()
+        if !options.noRemote { remoteHandler.install() }
         NSApp.activate()
 
         if let url = options.resolvedPDFURL() {
@@ -91,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         reloader?.stop()
         controller?.finishTimings()
         keyHandler.uninstall()
+        remoteHandler.uninstall()
         controller?.shutdown()
     }
 
@@ -197,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller?.shutdown()
         controller = nil
         keyHandler.controller = nil
+        remoteHandler.controller = nil
         let next = PresentationController(
             deck: deck,
             windowed: options.windowed,
@@ -206,6 +210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller = next
         next.recordingEnabled = { [weak self] in self?.timingsEnabled ?? false }
         keyHandler.controller = next
+        remoteHandler.controller = next
         next.start()
         if !options.noReload {
             let watcher = DeckReloader(controller: next)

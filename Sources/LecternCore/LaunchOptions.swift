@@ -8,6 +8,7 @@ public enum LaunchError: Error, Equatable, Sendable {
     case unexpectedArgument(String)
     case badWPM(String)
     case badMargin(String)
+    case conflictingRemoteFlags
 }
 
 public struct LaunchOptions: Equatable, Sendable {
@@ -24,6 +25,10 @@ public struct LaunchOptions: Equatable, Sendable {
     public var timings: Bool
     /// `--no-reload`: do not watch the PDF and its pdfpc file for changes on disk (watching is on by default).
     public var noReload: Bool
+    /// `--no-remote`: do not take over Bluetooth shutter remotes (they are taken over by default).
+    public var noRemote: Bool
+    /// `--remote NAME` (repeatable): product names to take over instead of the default shutter remote names.
+    public var remoteNames: [String]
     /// `--wpm N`: speaking speed of the time estimates, in words per minute.
     public var wordsPerMinute: Double
     /// `--margin P`: margin of error of the time estimates, in percent.
@@ -34,6 +39,8 @@ public struct LaunchOptions: Equatable, Sendable {
         windowed: Bool = false,
         timings: Bool = false,
         noReload: Bool = false,
+        noRemote: Bool = false,
+        remoteNames: [String] = [],
         wordsPerMinute: Double = SpeechEstimator.defaultWordsPerMinute,
         marginPercent: Double = SpeechEstimator.defaultMargin * 100,
         page: Int? = nil,
@@ -47,6 +54,8 @@ public struct LaunchOptions: Equatable, Sendable {
         self.windowed = windowed
         self.timings = timings
         self.noReload = noReload
+        self.noRemote = noRemote
+        self.remoteNames = remoteNames
         self.wordsPerMinute = wordsPerMinute
         self.marginPercent = marginPercent
         self.page = page
@@ -66,6 +75,9 @@ public struct LaunchOptions: Equatable, Sendable {
           --page N        Start at page N (1-based)
           --timings       Record slide timings to a CSV next to the PDF as you go (this run only)
           --no-reload     Do not reload the deck when the PDF or its .pdfpc file changes on disk
+          --no-remote     Do not take over Bluetooth shutter remotes (they advance the slides by default)
+          --remote NAME   Take over devices whose product name contains NAME instead of "Selfie" and
+                          "Shutter" (repeat for several names)
           --wpm N         Speaking speed of the time estimates, in words per minute (default 130)
           --margin P      Margin of error of the time estimates, in percent (default 15)
           --help          Show this help
@@ -133,6 +145,13 @@ public struct LaunchOptions: Equatable, Sendable {
                     options.timings = true
                 case "--no-reload":
                     options.noReload = true
+                case "--no-remote":
+                    options.noRemote = true
+                case "--remote":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    let name = raw.trimmingCharacters(in: .whitespaces)
+                    if name.isEmpty { throw .missingValue(flag) }
+                    options.remoteNames.append(name)
                 case "--help":
                     options.showHelp = true
                 case "--version":
@@ -177,6 +196,8 @@ public struct LaunchOptions: Equatable, Sendable {
             if options.pdfPath != nil { throw .unexpectedArgument(arg) }
             options.pdfPath = arg
         }
+
+        if options.noRemote, !options.remoteNames.isEmpty { throw .conflictingRemoteFlags }
 
         let scriptQuits = options.qaScript?.contains(.quit) ?? false
         options.qaQuitWhenDone = qaQuitFlag || scriptQuits

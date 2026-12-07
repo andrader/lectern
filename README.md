@@ -69,6 +69,8 @@ Options (the same for the shim and the binary):
 | `--page N` | Start at page N (1-based; an out-of-range value prints a warning to stderr and is clamped to the first or last page) |
 | `--timings` | Write the slide timings CSV when this run ends (see "Slide timings"); this run only, the stored menu choice is not changed |
 | `--no-reload` | Do not reload the deck when the PDF or its `.pdfpc` file changes on disk (see "Auto-reload") |
+| `--no-remote` | Do not take over Bluetooth shutter remotes (see "Keys") |
+| `--remote NAME` | Take over devices whose product name contains NAME (case-insensitive) instead of "Selfie" and "Shutter"; repeat the option for several names. Cannot be combined with `--no-remote` |
 | `--wpm N` | Speaking speed of the time estimates in words per minute (default 130, Portuguese speech; see "Speaking-time estimates") |
 | `--margin P` | Margin of error of the time estimates in percent, 0 up to below 100 (default 15) |
 | `--help` | Show usage |
@@ -109,6 +111,10 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 | `q`, Esc | Quit. Asks for confirmation while presenting (audience full screen, or timer running); otherwise quits at once. Cmd+Q behaves the same. |
 
 Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus (Edit > Copy and Select All work on the notes text; click the notes first). Other keys without a function are swallowed, so there is no error beep during a talk.
+
+Bluetooth camera-shutter remotes (the cheap ones sold as "Selfie" or "AB Shutter3") are supported too. They send Volume Up and Volume Down, alternating, on each press. Lectern takes over any connected HID device whose product name contains "Selfie" or "Shutter" (case-insensitive; `--remote NAME` replaces these names, `--no-remote` turns the feature off). The device is opened exclusively, so a press moves to the next page and the Mac volume does not change. Devices are matched by product name only, so other keyboards keep their volume keys. The remote works while another app is in front, but not while an Open panel or alert is up, and navigation is throttled like the keyboard. A remote connected after launch is picked up when it appears and released when it disconnects.
+
+This needs the Input Monitoring permission (System Settings > Privacy & Security > Input Monitoring). macOS does not show a prompt for it: the first time a matching remote is attached, Lectern is added to that list switched off. Switch it on and relaunch Lectern. Until then the remote does nothing and Lectern logs a message to stderr. A rebuilt app with an ad-hoc signature may need it switched on again.
 
 Navigation is by physical page: every PDF page, including overlay (build) pages, is shown to the audience. Pages marked `hidden` in the pdfpc file are skipped by next/previous, Home/End and go-to. The next-slide preview shows the next visible page.
 
@@ -274,5 +280,5 @@ At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>` (window nu
 - No Markdown rendering in notes; no drawing or pointer tools.
 - Only one presentation per app instance; opening a second PDF in a running instance replaces the first (after a confirmation while presenting).
 - Links other than local video files (web links, page jumps) are not followed.
-- Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers are checked manually; automated QA runs windowed on a single screen.
+- Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers (including Bluetooth shutter remotes and the Input Monitoring permission) are checked manually; automated QA runs windowed on a single screen.
 - The app is ad-hoc signed, not notarised: build and install it locally.

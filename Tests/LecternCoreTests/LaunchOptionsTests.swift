@@ -127,6 +127,40 @@ struct LaunchOptionsTests {
         #expect(LaunchOptions.usage.contains("--margin"))
     }
 
+    @Test func remoteIsOnByDefault() throws {
+        let o = try LaunchOptions.parse(["deck.pdf"])
+        #expect(!o.noRemote)
+        #expect(o.remoteNames.isEmpty)
+    }
+
+    @Test func noRemoteFlag() throws {
+        let o = try LaunchOptions.parse(["--no-remote", "deck.pdf", "--windowed"])
+        #expect(o.noRemote && o.windowed && o.pdfPath == "deck.pdf")
+        #expect(LaunchOptions.usage.contains("--no-remote"))
+    }
+
+    @Test func remoteNameParsedAndRepeated() throws {
+        #expect(try LaunchOptions.parse(["--remote", "Presenter"]).remoteNames == ["Presenter"])
+        #expect(try LaunchOptions.parse(["--remote=Presenter", "deck.pdf"]).remoteNames == ["Presenter"])
+        let o = try LaunchOptions.parse(["--remote", "AB Shutter", "deck.pdf", "--remote=Doosl"])
+        #expect(o.remoteNames == ["AB Shutter", "Doosl"])
+        #expect(o.pdfPath == "deck.pdf")
+        #expect(LaunchOptions.usage.contains("--remote NAME"))
+    }
+
+    @Test func remoteMissingValueIsError() {
+        #expect(throws: LaunchError.missingValue("--remote")) { try LaunchOptions.parse(["--remote"]) }
+        #expect(throws: LaunchError.missingValue("--remote")) { try LaunchOptions.parse(["--remote", "--windowed"]) }
+        #expect(throws: LaunchError.missingValue("--remote")) { try LaunchOptions.parse(["--remote="]) }
+    }
+
+    @Test func remoteAndNoRemoteConflict() throws {
+        #expect(throws: LaunchError.conflictingRemoteFlags) { try LaunchOptions.parse(["--remote", "x", "--no-remote"]) }
+        #expect(throws: LaunchError.conflictingRemoteFlags) { try LaunchOptions.parse(["--no-remote", "--remote=x"]) }
+        #expect(try LaunchOptions.parse(["--no-remote", "--help"]).showHelp)
+        #expect(try LaunchOptions.parse(["--remote", "x", "--no-remote", "-h"]).showHelp)
+    }
+
     @Test func qaFlags() throws {
         let o = try LaunchOptions.parse([
             "deck.pdf", "--qa-script", "next,shot:a", "--qa-out", "/tmp/out", "--qa-quit",
