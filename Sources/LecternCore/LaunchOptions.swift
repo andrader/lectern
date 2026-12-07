@@ -6,6 +6,8 @@ public enum LaunchError: Error, Equatable, Sendable {
     case badPage(String)
     case badQAScript(String)
     case unexpectedArgument(String)
+    case badWPM(String)
+    case badMargin(String)
 }
 
 public struct LaunchOptions: Equatable, Sendable {
@@ -22,12 +24,18 @@ public struct LaunchOptions: Equatable, Sendable {
     public var timings: Bool
     /// `--no-reload`: do not watch the PDF and its pdfpc file for changes on disk (watching is on by default).
     public var noReload: Bool
+    /// `--wpm N`: speaking speed of the time estimates, in words per minute.
+    public var wordsPerMinute: Double
+    /// `--margin P`: margin of error of the time estimates, in percent.
+    public var marginPercent: Double
 
     public init(
         pdfPath: String? = nil,
         windowed: Bool = false,
         timings: Bool = false,
         noReload: Bool = false,
+        wordsPerMinute: Double = SpeechEstimator.defaultWordsPerMinute,
+        marginPercent: Double = SpeechEstimator.defaultMargin * 100,
         page: Int? = nil,
         qaScript: [QAStep]? = nil,
         qaOut: URL? = nil,
@@ -39,6 +47,8 @@ public struct LaunchOptions: Equatable, Sendable {
         self.windowed = windowed
         self.timings = timings
         self.noReload = noReload
+        self.wordsPerMinute = wordsPerMinute
+        self.marginPercent = marginPercent
         self.page = page
         self.qaScript = qaScript
         self.qaOut = qaOut
@@ -56,6 +66,8 @@ public struct LaunchOptions: Equatable, Sendable {
           --page N        Start at page N (1-based)
           --timings       Record slide timings to a CSV next to the PDF as you go (this run only)
           --no-reload     Do not reload the deck when the PDF or its .pdfpc file changes on disk
+          --wpm N         Speaking speed of the time estimates, in words per minute (default 130)
+          --margin P      Margin of error of the time estimates, in percent (default 15)
           --help          Show this help
           --version       Show the version
         """
@@ -131,6 +143,14 @@ public struct LaunchOptions: Equatable, Sendable {
                     let raw = try value(for: flag, inlineValue: inline)
                     guard let n = Int(raw), n >= 1 else { throw .badPage(raw) }
                     options.page = n
+                case "--wpm":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    guard let n = Double(raw), n.isFinite, n > 0 else { throw .badWPM(raw) }
+                    options.wordsPerMinute = n
+                case "--margin":
+                    let raw = try value(for: flag, inlineValue: inline)
+                    guard let p = Double(raw), p.isFinite, p >= 0, p < 100 else { throw .badMargin(raw) }
+                    options.marginPercent = p
                 case "--qa-script":
                     let raw = try value(for: flag, inlineValue: inline)
                     do {
@@ -161,6 +181,11 @@ public struct LaunchOptions: Equatable, Sendable {
         let scriptQuits = options.qaScript?.contains(.quit) ?? false
         options.qaQuitWhenDone = qaQuitFlag || scriptQuits
         return options
+    }
+
+    /// The estimator configured by `--wpm` and `--margin`.
+    public var speechEstimator: SpeechEstimator {
+        SpeechEstimator(wordsPerMinute: wordsPerMinute, margin: marginPercent / 100)
     }
 
     /// `pdfPath` with `~` expanded, resolved against `currentDirectory` when relative.

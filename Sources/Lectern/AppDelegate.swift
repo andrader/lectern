@@ -200,7 +200,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let next = PresentationController(
             deck: deck,
             windowed: options.windowed,
-            startPage: first ? options.page : nil
+            startPage: first ? options.page : nil,
+            estimator: options.speechEstimator
         )
         controller = next
         next.recordingEnabled = { [weak self] in self?.timingsEnabled ?? false }

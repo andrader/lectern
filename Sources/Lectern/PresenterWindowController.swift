@@ -279,7 +279,8 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             elapsed: controller.timerElapsed(at: now),
             slideElapsed: controller.currentSlideSeconds(at: now),
             state: state.timerState,
-            targetMinutes: state.timerTargetMinutes
+            targetMinutes: state.timerTargetMinutes,
+            speech: controller.speechReadout(at: now)
         )
     }
 
@@ -302,4 +303,5 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
     var clockText: String { clockLabel.stringValue }
     var timerText: String { TimerModel.format(controller.timerElapsed()) }
     var slideTimeText: String { timerView.slideText }
+    var estimateTexts: [String] { [timerView.slideText, timerView.totalText, timerView.endText] }
 }

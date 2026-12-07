@@ -91,6 +91,42 @@ struct LaunchOptionsTests {
         #expect(LaunchOptions.usage.contains("--page"))
     }
 
+    @Test func estimateFlagsDefaultToThePortugueseSpeedAndFifteenPercent() throws {
+        let o = try LaunchOptions.parse(["deck.pdf"])
+        #expect(o.wordsPerMinute == 130)
+        #expect(o.marginPercent == 15)
+        #expect(o.speechEstimator == SpeechEstimator.default)
+    }
+
+    @Test func wpmAndMargin() throws {
+        let o = try LaunchOptions.parse(["--wpm", "150", "deck.pdf", "--margin=20"])
+        #expect(o.wordsPerMinute == 150)
+        #expect(o.marginPercent == 20)
+        #expect(o.pdfPath == "deck.pdf")
+        #expect(o.speechEstimator.wordsPerMinute == 150)
+        #expect(abs(o.speechEstimator.margin - 0.20) < 1e-12)
+        let p = try LaunchOptions.parse(["--wpm=110.5", "--margin", "7.5"])
+        #expect(p.wordsPerMinute == 110.5)
+        #expect(p.marginPercent == 7.5)
+        #expect(try LaunchOptions.parse(["--margin", "0"]).marginPercent == 0)
+    }
+
+    @Test func badWpmAndMargin() {
+        #expect(throws: LaunchError.badWPM("0")) { try LaunchOptions.parse(["--wpm", "0"]) }
+        #expect(throws: LaunchError.badWPM("-5")) { try LaunchOptions.parse(["--wpm=-5"]) }
+        #expect(throws: LaunchError.badWPM("fast")) { try LaunchOptions.parse(["--wpm", "fast"]) }
+        #expect(throws: LaunchError.badMargin("100")) { try LaunchOptions.parse(["--margin", "100"]) }
+        #expect(throws: LaunchError.badMargin("-1")) { try LaunchOptions.parse(["--margin=-1"]) }
+        #expect(throws: LaunchError.badMargin("x")) { try LaunchOptions.parse(["--margin", "x"]) }
+        #expect(throws: LaunchError.missingValue("--wpm")) { try LaunchOptions.parse(["--wpm"]) }
+        #expect(throws: LaunchError.missingValue("--margin")) { try LaunchOptions.parse(["--margin", "--windowed"]) }
+    }
+
+    @Test func usageListsTheEstimateFlags() {
+        #expect(LaunchOptions.usage.contains("--wpm"))
+        #expect(LaunchOptions.usage.contains("--margin"))
+    }
+
     @Test func qaFlags() throws {
         let o = try LaunchOptions.parse([
             "deck.pdf", "--qa-script", "next,shot:a", "--qa-out", "/tmp/out", "--qa-quit",

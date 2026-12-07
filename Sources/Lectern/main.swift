@@ -8,6 +8,8 @@ func describe(_ error: LaunchError) -> String {
     case .badPage(let value): "invalid page '\(value)' (expected an integer >= 1)"
     case .badQAScript(let detail): "invalid QA script: \(detail)"
     case .unexpectedArgument(let arg): "unexpected argument '\(arg)'"
+    case .badWPM(let value): "invalid words per minute '\(value)' (expected a number > 0)"
+    case .badMargin(let value): "invalid margin '\(value)' (expected a percentage from 0 to below 100)"
     }
 }
 

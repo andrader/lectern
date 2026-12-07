@@ -57,6 +57,12 @@ struct TimingsFlagTests {
         #expect(args == ["--no-reload", "--windowed"])
     }
 
+    @Test func shimPassesWpmAndMarginThrough() throws {
+        let words = try shimCommand(["--wpm", "150", "--margin=20", "--margin", "10"])
+        let args = try #require(words.firstIndex(of: "--args").map { Array(words[($0 + 1)...]) })
+        #expect(args == ["--wpm", "150", "--margin=20", "--margin", "10"])
+    }
+
     @Test func shimPassesTimingsWithPdfFirst() throws {
         let package = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

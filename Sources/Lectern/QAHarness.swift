@@ -297,6 +297,7 @@ final class QAHarness {
         state["windows"] = windows
         state["clock"] = presenter.clockText
         state["timerText"] = presenter.timerText
+        state["estimateLabels"] = presenter.estimateTexts
         state["audienceBlackedOut"] = audience.slideView.blackedOut
         // The most recent alert shown (and answered) during this run, with its visibility evidence.
         state["alertShown"] = lastAlertEvidence != nil

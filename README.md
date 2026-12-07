@@ -69,6 +69,8 @@ Options (the same for the shim and the binary):
 | `--page N` | Start at page N (1-based; an out-of-range value prints a warning to stderr and is clamped to the first or last page) |
 | `--timings` | Write the slide timings CSV when this run ends (see "Slide timings"); this run only, the stored menu choice is not changed |
 | `--no-reload` | Do not reload the deck when the PDF or its `.pdfpc` file changes on disk (see "Auto-reload") |
+| `--wpm N` | Speaking speed of the time estimates in words per minute (default 130, Portuguese speech; see "Speaking-time estimates") |
+| `--margin P` | Margin of error of the time estimates in percent, 0 up to below 100 (default 15) |
 | `--help` | Show usage |
 | `--version` | Show the version |
 
@@ -114,9 +116,25 @@ Navigation is by physical page: every PDF page, including overlay (build) pages,
 
 Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer. The layout adapts from the minimum window size (900x560) up to 4K, and to 4:3, 16:9 or portrait decks: the current slide is centred, the next slide is capped at 45% of the column height, and the notes keep a minimum height. Pages with a `/Rotate` entry are displayed rotated, and video link rectangles follow the rotation.
 
+### Speaking-time estimates
+
+The bar estimates how long each slide takes to say from its speaker notes (the notes are taken as the spoken text only), and the whole talk. Three small lines sit next to the timer:
+
+```
+slide 00:42 / ~01:05      this slide: time so far / estimate
+~38:20 (32:35–44:05)      the deck estimate and its margin
+end ~41:10                projected end: elapsed + what is left of this slide + the later slides
+```
+
+- **Estimate:** `words / wpm * 60` plus pauses. Words are whitespace-separated tokens with a letter or digit. A short pause (0.25 s) for each `,` `;` `:` and each spaced dash (` - `, ` – `, ` — `); a longer one (0.5 s) for each sentence end `.` `!` `?`. Punctuation inside a number (`0,05`, `1.5`, `7,81`) is not a pause, and a run such as `...` or `?!` counts once. Defaults: 130 words per minute and a margin of ±15% (`low` and `high` are the estimate times 0.85 and 1.15); change them with `--wpm` and `--margin`. An empty note is 0.
+- **Per logical slide:** overlay (build) pages of one slide count once. The text of a slide is the distinct notes of its pages, so an overlay page that only inherits the previous note is not said twice. Slides whose pages are all hidden are left out. The deck estimate is the sum over slides, with the margins summed.
+- **Videos:** a linked local video adds its duration to its slide, without margin (once per file per slide). The duration is read in the background, so the estimate grows when it arrives; a video that cannot be read counts for nothing. After a reload the durations are read again.
+- **Projected end:** `elapsed + max(0, slide estimate - slide time) + the estimates of the later slides`. It follows the timer, so it only moves while the timer runs. The pdfpc `duration` target stays next to the elapsed time.
+- The estimates are recomputed whenever the deck is loaded or reloaded.
+
 ### Slide timings
 
-Next to the total timer the console shows `slide MM:SS` (the same format as the timer, `H:MM:SS` from one hour): how long the current logical slide has been shown while the timer ran (overlay/build pages of one slide count together, and the value includes earlier visits to that slide). It updates with the timer and when you change page. Time counts only while the timer is running; Pause stops it, and Timer > Reset (or the Reset button) clears all slide timings and visits. A visit is a contiguous stretch of counted time on one slide; coming back to a slide later is a new visit, and pausing and resuming on the same slide is not.
+Next to the total timer the console shows `slide MM:SS / ~MM:SS` (the same format as the timer, `H:MM:SS` from one hour; the second value is the estimate): how long the current logical slide has been shown while the timer ran (overlay/build pages of one slide count together, and the value includes earlier visits to that slide). It updates with the timer and when you change page. Time counts only while the timer is running; Pause stops it, and Timer > Reset (or the Reset button) clears all slide timings and visits. A visit is a contiguous stretch of counted time on one slide; coming back to a slide later is a new visit, and pausing and resuming on the same slide is not.
 
 Recording to a file is off by default. Turn it on for one run with `--timings` (the `lectern` shim passes it through), or permanently with Timer > Record Slide Timings (a checkmark item, remembered in the app's preferences; `--timings` does not change it). When on, Lectern writes `<deck>.timings-YYYYMMDD-HHMMSS.csv` (local time) next to the PDF as it goes, so a crash or power loss keeps the run up to the last write, e.g. `main.pdf` gives `main.timings-20261208-141500.csv`. The name is chosen once, at the first write of a recording session, and the same file is then rewritten in place (atomically: a temp file in the same folder, then a rename). A session is one deck from load, or from Timer > Reset, until quit, replacement or the next reset. The file is rewritten on every page change while the timer runs, on pause, on reset, before File > Open or a Dock drop replaces the deck, on quit, and every 15 s while the timer runs; a write whose content is unchanged is skipped. Timer > Reset finalizes the current file and the next recorded time goes to a new file (an existing file is never wiped or overwritten). If you switch the menu toggle on mid-run, writing starts then; switching it off stops writing and keeps the file. An existing name is never overwritten: a clash gets `-2`, `-3`... before `.csv`. Nothing is written if the timer never ran (no slide has time or visits). If the folder is not writable the error is logged and printed to stderr once per session, later writes keep trying, and neither the app nor quitting is affected. `LECTERN: wrote timings <path>` is printed on stderr for the first and the final write of a session only.
 
@@ -235,7 +253,7 @@ Steps:
 | `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
 | `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
 | `alert:confirm`, `alert:cancel` | Answer the quit confirmation (the normal blocking alert; a run-loop timer presses the button). The step waits up to 2 s for the alert to appear. The state file records `alertShown`, `alertTitle` and an `alert` object with the alert's window level, visibility and whether it is above the audience window |
-| `state[:name]` | Write `<name>.json` (page, label, counter, note, `pageCount`, `reloadCount` (how many auto-reloads happened), blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `state[:name]` | Write `<name>.json` (page, label, counter, note, `speech` (estimates), `estimateLabels` (the three bar lines), `pageCount`, `reloadCount` (how many auto-reloads happened), blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
 | `resettimer` | Timer > Reset (the timer has no reset key) |
 | `open:<absolute pdf path>` | Open that PDF through the same path as File > Open, including the "Replace the running presentation?" confirmation while presenting (answer it with a following `alert:confirm` or `alert:cancel`). The script continues on the new deck. Use with `--timings` to check that the old deck's timings CSV is written before the replacement |
 | `focus:audience`, `focus:presenter` | Make that window key |

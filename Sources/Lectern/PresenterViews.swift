@@ -128,7 +128,12 @@ final class CounterLabel: NSView {
 final class ClockTimerView: NSView {
     private let timeLabel = makeLabel("00:00", size: 42, weight: .semibold, monospacedDigits: true)
     private let targetLabel = makeLabel("", size: 14, weight: .regular, color: Theme.secondary, monospacedDigits: true)
-    private let slideLabel = makeLabel("slide 00:00", size: 14, weight: .regular, color: Theme.secondary, monospacedDigits: true)
+    // Three small lines next to the time: this slide (elapsed / estimate), the deck estimate with its margin,
+    // and the projected end of the talk.
+    private let slideLabel = makeLabel("slide 00:00 / ~00:00", size: 13, weight: .regular, color: Theme.secondary, monospacedDigits: true)
+    private let totalLabel = makeLabel("~00:00 (00:00\u{2013}00:00)", size: 13, weight: .regular, color: Theme.secondary, monospacedDigits: true)
+    private let endLabel = makeLabel("end ~00:00", size: 13, weight: .regular, color: Theme.secondary, monospacedDigits: true)
+    private let estimateStack = NSStackView()
     private let startButton = NoFocusButton(title: "Start", target: nil, action: nil)
     private let resetButton = NoFocusButton(title: "Reset", target: nil, action: nil)
     var onStartPause: (() -> Void)?
@@ -147,7 +152,16 @@ final class ClockTimerView: NSView {
         resetButton.action = #selector(resetPressed)
         addSubview(timeLabel)
         addSubview(targetLabel)
-        addSubview(slideLabel)
+        estimateStack.orientation = .vertical
+        estimateStack.alignment = .leading
+        estimateStack.spacing = 0
+        estimateStack.translatesAutoresizingMaskIntoConstraints = false
+        for label in [slideLabel, totalLabel, endLabel] {
+            estimateStack.addArrangedSubview(label)
+            // The estimate lines never truncate: the bar's other labels give way first.
+            label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        }
+        addSubview(estimateStack)
         addSubview(startButton)
         addSubview(resetButton)
         NSLayoutConstraint.activate([
@@ -155,9 +169,9 @@ final class ClockTimerView: NSView {
             timeLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             targetLabel.leadingAnchor.constraint(equalTo: timeLabel.trailingAnchor, constant: 8),
             targetLabel.lastBaselineAnchor.constraint(equalTo: timeLabel.lastBaselineAnchor),
-            slideLabel.leadingAnchor.constraint(equalTo: targetLabel.trailingAnchor, constant: 10),
-            slideLabel.lastBaselineAnchor.constraint(equalTo: timeLabel.lastBaselineAnchor),
-            startButton.leadingAnchor.constraint(equalTo: slideLabel.trailingAnchor, constant: 14),
+            estimateStack.leadingAnchor.constraint(equalTo: targetLabel.trailingAnchor, constant: 10),
+            estimateStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            startButton.leadingAnchor.constraint(equalTo: estimateStack.trailingAnchor, constant: 14),
             startButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             startButton.widthAnchor.constraint(equalToConstant: 76),
             resetButton.leadingAnchor.constraint(equalTo: startButton.trailingAnchor, constant: 6),
@@ -174,10 +188,17 @@ final class ClockTimerView: NSView {
     @objc private func resetPressed() { onReset?() }
 
     var slideText: String { slideLabel.stringValue }
+    var totalText: String { totalLabel.stringValue }
+    var endText: String { endLabel.stringValue }
 
-    func update(elapsed: TimeInterval, slideElapsed: TimeInterval, state: TimerModel.State, targetMinutes: Double?) {
+    func update(
+        elapsed: TimeInterval, slideElapsed: TimeInterval, state: TimerModel.State, targetMinutes: Double?,
+        speech: SpeechReadout
+    ) {
         timeLabel.stringValue = TimerModel.format(elapsed)
-        slideLabel.stringValue = "slide " + TimerModel.format(slideElapsed)
+        slideLabel.stringValue = "slide " + TimerModel.format(slideElapsed) + " / " + speech.slideText
+        totalLabel.stringValue = speech.totalText
+        endLabel.stringValue = speech.endText
         timeLabel.textColor = state == .running ? Theme.running : Theme.text
         startButton.title = state == .running ? "Pause" : (state == .paused ? "Resume" : "Start")
         if let targetMinutes {

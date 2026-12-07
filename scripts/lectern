@@ -1,7 +1,7 @@
 #!/bin/bash
 # lectern: command-line launcher for Lectern.app.
 #
-#   lectern deck.pdf [--windowed] [--page N] [--timings] [--no-reload]
+#   lectern deck.pdf [--windowed] [--page N] [--timings] [--no-reload] [--wpm N] [--margin P]
 #   lectern --help | --version
 #
 # The deck is resolved to an absolute path and the app is started with `open -n -a <app> --args ...`, so
@@ -59,7 +59,15 @@ while [[ $# -gt 0 ]]; do
             passthrough+=("--page" "$2")
             shift
             ;;
-        --page=*)
+        --wpm | --margin)
+            if [[ $# -lt 2 ]]; then
+                echo "lectern: $1 needs a value" >&2
+                exit 2
+            fi
+            passthrough+=("$1" "$2")
+            shift
+            ;;
+        --page=* | --wpm=* | --margin=*)
             passthrough+=("$1")
             ;;
         -*)

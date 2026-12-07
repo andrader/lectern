@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import LecternCore
 
@@ -76,6 +77,12 @@ final class PresentationController {
     private(set) var timings = SlideTimingAccumulator()
     private(set) var blackout = false
     private(set) var notesFontSize: Double
+    private let estimator: SpeechEstimator
+    /// Speaking-time estimates of the deck on screen (recomputed on reload and when a video duration arrives).
+    private(set) var speech: DeckSpeech
+    /// Durations of the linked videos read so far, by file (read again after a reload).
+    private var videoDurations: [URL: TimeInterval] = [:]
+    private var videoDurationsRequested: Set<URL> = []
     private var mapper = KeyMapper()
     private var lastNavigationUptime: TimeInterval = 0
     private var switchStart: ContinuousClock.Instant?
@@ -92,9 +99,11 @@ final class PresentationController {
         weak var value: (any PresentationObserver)?
     }
 
-    init(deck: Deck, windowed: Bool, startPage: Int?) {
+    init(deck: Deck, windowed: Bool, startPage: Int?, estimator: SpeechEstimator = .default) {
         self.deck = deck
         self.windowed = windowed
+        self.estimator = estimator
+        speech = Self.makeSpeech(deck: deck, estimator: estimator, durations: [:])
         cache = RenderCache(data: deck.data)
         var nav = Navigator(map: deck.overlayMap)
         if let startPage {
@@ -116,6 +125,7 @@ final class PresentationController {
     // MARK: - Lifecycle
 
     func start() {
+        loadVideoDurations()
         audience = AudienceWindowController(controller: self)
         presenter = PresenterWindowController(controller: self)
         screens = ScreenManager(controller: self, audience: audience, presenter: presenter, windowed: windowed)
@@ -173,6 +183,42 @@ final class PresentationController {
     }
 
     func timerElapsed(at now: Date = Date()) -> TimeInterval { timer.elapsed(at: now) }
+
+    // MARK: - Speaking-time estimates
+
+    private static func makeSpeech(deck: Deck, estimator: SpeechEstimator, durations: [URL: TimeInterval]) -> DeckSpeech {
+        let links = deck.videoLinks.mapValues { $0.map(\.url) }
+        return DeckSpeech.make(
+            note: { deck.notes.note(forPage: $0) },
+            map: deck.overlayMap,
+            estimator: estimator,
+            videoSeconds: DeckSpeech.videoSeconds(linksByPage: links, durations: durations, map: deck.overlayMap)
+        )
+    }
+
+    /// Reads the duration of each linked video that exists, off the main actor; the estimates are recomputed as
+    /// each one arrives. A video that cannot be read counts for nothing.
+    private func loadVideoDurations() {
+        let urls = Set(deck.videoLinks.values.flatMap { $0 }.filter(\.exists).map(\.url))
+        for url in urls where !videoDurationsRequested.contains(url) {
+            videoDurationsRequested.insert(url)
+            Task { [weak self] in
+                let seconds = try? await AVURLAsset(url: url).load(.duration).seconds
+                guard let self, let seconds, seconds.isFinite, seconds > 0 else { return }
+                self.videoDurations[url] = seconds
+                self.speech = Self.makeSpeech(deck: self.deck, estimator: self.estimator, durations: self.videoDurations)
+            }
+        }
+    }
+
+    /// The estimate labels for the slide on screen.
+    func speechReadout(at now: Date = Date()) -> SpeechReadout {
+        speech.readout(
+            elapsed: timerElapsed(at: now),
+            slideStart: navigator.map.logicalSlideStart(of: navigator.current),
+            slideElapsed: currentSlideSeconds(at: now)
+        )
+    }
 
     func currentSlideSeconds(at now: Date = Date()) -> TimeInterval { timings.currentSlideSeconds(at: now) }
 
@@ -352,6 +398,11 @@ final class PresentationController {
         videoController?.stop()
         let page = ReloadPolicy.pageIndex(previous: navigator.current, map: new.overlayMap)
         deck = new
+        // A video file may have been replaced too: read the durations again.
+        videoDurations = [:]
+        videoDurationsRequested = []
+        speech = Self.makeSpeech(deck: new, estimator: estimator, durations: [:])
+        loadVideoDurations()
         navigator = Navigator(map: new.overlayMap, start: page)
         cache.replaceDocument(data: new.data)
         timings.pageChanged(to: page, slideStart: new.overlayMap.logicalSlideStart(of: page), at: now)
@@ -441,6 +492,17 @@ final class PresentationController {
                  "seconds": row.seconds, "visits": row.visits]
             },
             "pageSeconds": Dictionary(uniqueKeysWithValues: timings.pageSeconds(at: now).map { (String($0.key + 1), $0.value) }),
+        ] as [String: Any]
+        let readout = speechReadout(at: now)
+        result["speech"] = [
+            "slideSeconds": readout.slide.seconds, "slideText": readout.slideText,
+            "totalSeconds": readout.total.seconds, "totalLow": readout.total.low, "totalHigh": readout.total.high,
+            "totalText": readout.totalText, "projectedEnd": readout.projectedEnd, "endText": readout.endText,
+            "wordsPerMinute": estimator.wordsPerMinute, "margin": estimator.margin,
+            "slides": speech.order.map { start -> [String: Any] in
+                let e = speech.slides[start]!
+                return ["firstPage": start + 1, "seconds": e.seconds, "low": e.low, "high": e.high]
+            },
         ] as [String: Any]
         result["preview"] = s.preview.map { $0 as Any } ?? NSNull()
         result["lastSwitchMs"] = lastSwitchMs.map { $0 as Any } ?? NSNull()
