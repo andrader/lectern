@@ -1,6 +1,6 @@
 #!/bin/bash
 # Regenerate Resources/AppIcon.icns: draw the iconset with scripts/make-icon.swift (CoreGraphics/AppKit),
-# then convert it with iconutil. Uses macOS tools only. The .icns is committed; run `make icon` to redo it.
+# then convert it with iconutil. Uses macOS tools only. The .icns is committed; run `just icon` to redo it.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

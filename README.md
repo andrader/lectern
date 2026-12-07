@@ -27,16 +27,18 @@ These come from the test deck in `TestFixtures/`, captured with the QA harness (
 
 ## Build and install
 
+The recipes are run with [`just`](https://github.com/casey/just) (`brew install just`); `just` alone lists them.
+
 ```sh
-make app        # swift build -c release, then assemble and ad-hoc sign build/Lectern.app
-make install    # copy the app to ~/Applications and the `lectern` command to ~/.local/bin
-make test       # swift test (Swift Testing, runs headless)
-make fixtures   # regenerate TestFixtures/ (needs typst and ffmpeg; generated files are committed)
-make icon       # regenerate Resources/AppIcon.icns (macOS tools only; the .icns is committed)
-make clean      # move build/ and .build/ aside into $TMPDIR/lectern-removed-YYYYMMDD
+just app        # swift build -c release, then assemble and ad-hoc sign build/Lectern.app
+just install    # copy the app to ~/Applications and the `lectern` command to ~/.local/bin
+just test       # swift test (Swift Testing, runs headless)
+just fixtures   # regenerate TestFixtures/ (needs typst and ffmpeg; generated files are committed)
+just icon       # regenerate Resources/AppIcon.icns (macOS tools only; the .icns is committed)
+just clean      # move build/ and .build/ aside into $TMPDIR/lectern-removed-YYYYMMDD
 ```
 
-`make install` moves an existing `~/Applications/Lectern.app` to `$TMPDIR/lectern-removed-YYYYMMDD/` before copying the new one. The `lectern` command is only installed when `~/.local/bin` exists; otherwise `make install` tells you how to create it and add it to your `PATH`.
+`just install` moves an existing `~/Applications/Lectern.app` to `$TMPDIR/lectern-removed-YYYYMMDD/` before copying the new one. The `lectern` command is only installed when `~/.local/bin` exists; otherwise `just install` tells you how to create it and add it to your `PATH`.
 
 ### Releases
 
@@ -233,8 +235,8 @@ Playback: click the link area in either window, or press `v` on the page. The vi
 ## Testing and QA harness
 
 ```sh
-make test       # unit tests of LecternCore (Swift Testing)
-make fixtures   # rebuild TestFixtures/ with typst and ffmpeg
+just test       # unit tests of LecternCore (Swift Testing)
+just fixtures   # rebuild TestFixtures/ with typst and ffmpeg
 ```
 
 Tests cover launch options, key mapping, navigation and overlays, screen planning, geometry, pdfpc parsing, labels, notes, video link resolution and the PDF scanners. `TestFixtures/` holds a generated 8-page deck (`deck.pdf`, `deck.pdfpc`, `assets/demo.mp4`), an annotation-notes PDF and a link-forms PDF.

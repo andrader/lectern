@@ -34,7 +34,7 @@ if ! APP="$(find_app)"; then
     if [[ -n "$DRY_RUN" ]]; then
         APP="Lectern.app"  # dry run (tests) does not need an installed app
     else
-        echo "lectern: Lectern.app not found (looked in ~/Applications, /Applications and the repo build/); run 'make install'" >&2
+        echo "lectern: Lectern.app not found (looked in ~/Applications, /Applications and the repo build/); run 'just install'" >&2
         exit 1
     fi
 fi
