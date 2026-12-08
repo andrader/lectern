@@ -6,6 +6,18 @@ public enum QAFocusTarget: String, Equatable, Sendable {
     case presenter
 }
 
+/// What a pointer step (`click:`, `rightclick:`, `scroll:`) acts on.
+public enum QAPointerTarget: Equatable, Sendable {
+    /// The current slide of the audience or the presenter window.
+    case slide(QAFocusTarget)
+    /// The presenter's notes text.
+    case notes
+    /// The presenter's next-slide preview.
+    case preview
+    /// The presenter's slide counter field.
+    case counter
+}
+
 /// One step of the hidden QA script (`--qa-script`).
 public enum QAStep: Equatable, Sendable {
     /// A key name (see `KeyInput.fromQAKeyName`), injected through the real `KeyMapper` path.
@@ -19,6 +31,11 @@ public enum QAStep: Equatable, Sendable {
     case focus(QAFocusTarget)
     /// Synthesised click on the current page's video link rect.
     case clickVideo
+    /// A synthetic mouse click through the window's event path (`click:slide:audience`, `rightclick:notes`, ...);
+    /// `click:counter` focuses the counter field for editing instead (a real click would start a tracking loop).
+    case click(QAPointerTarget, secondary: Bool)
+    /// A synthetic mouse-wheel notch (`scroll:down:audience`, `scroll:up:notes`).
+    case scroll(down: Bool, over: QAPointerTarget)
     case nextLogical
     case prevLogical
     /// Resize a window's content area (`resize:presenter:900x560`).
@@ -56,6 +73,19 @@ public enum QAScript {
             steps.append(try parseToken(token))
         }
         return steps
+    }
+
+    private static func pointerTarget(_ argument: String, step: String) throws(QAScriptError) -> QAPointerTarget {
+        let parts = argument.lowercased().split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        switch parts.first {
+        case "slide" where parts.count == 2:
+            if let window = QAFocusTarget(rawValue: parts[1]) { return .slide(window) }
+        case "notes" where parts.count == 1: return .notes
+        case "preview" where parts.count == 1: return .preview
+        case "counter" where parts.count == 1: return .counter
+        default: break
+        }
+        throw .badArgument(step: step, value: argument)
     }
 
     private static func parseToken(_ token: String) throws(QAScriptError) -> QAStep {
@@ -106,10 +136,18 @@ public enum QAScript {
             return .focus(target)
         case "click":
             guard let argument, !argument.isEmpty else { throw .missingArgument("click") }
-            guard argument.lowercased() == "video" else {
-                throw .badArgument(step: "click", value: argument)
-            }
-            return .clickVideo
+            if argument.lowercased() == "video" { return .clickVideo }
+            return .click(try pointerTarget(argument, step: "click"), secondary: false)
+        case "rightclick":
+            guard let argument, !argument.isEmpty else { throw .missingArgument("rightclick") }
+            return .click(try pointerTarget(argument, step: "rightclick"), secondary: true)
+        case "scroll":
+            guard let argument, !argument.isEmpty else { throw .missingArgument("scroll") }
+            guard let colon = argument.firstIndex(of: ":") else { throw .badArgument(step: "scroll", value: argument) }
+            let direction = argument[..<colon].lowercased()
+            guard direction == "down" || direction == "up" else { throw .badArgument(step: "scroll", value: argument) }
+            let target = try pointerTarget(String(argument[argument.index(after: colon)...]), step: "scroll")
+            return .scroll(down: direction == "down", over: target)
         case "alert":
             guard let argument, !argument.isEmpty else { throw .missingArgument("alert") }
             switch argument.lowercased() {

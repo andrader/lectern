@@ -39,6 +39,30 @@ struct QAScriptTests {
         #expect(throws: QAScriptError.badArgument(step: "resize", value: "presenter:10")) { try QAScript.parse("resize:presenter:10") }
     }
 
+    @Test func pointerSteps() throws {
+        let steps = try QAScript.parse(
+            "click:slide:audience,click:slide:presenter,rightclick:slide:presenter,click:notes,click:preview,click:counter,"
+                + "scroll:down:slide:audience,scroll:up:slide:presenter,scroll:down:notes")
+        #expect(steps == [
+            .click(.slide(.audience), secondary: false), .click(.slide(.presenter), secondary: false),
+            .click(.slide(.presenter), secondary: true), .click(.notes, secondary: false),
+            .click(.preview, secondary: false), .click(.counter, secondary: false),
+            .scroll(down: true, over: .slide(.audience)), .scroll(down: false, over: .slide(.presenter)),
+            .scroll(down: true, over: .notes),
+        ])
+        #expect(try QAScript.parse("click:video") == [.clickVideo])
+    }
+
+    @Test func pointerStepErrors() {
+        #expect(throws: QAScriptError.badArgument(step: "click", value: "slide")) { try QAScript.parse("click:slide") }
+        #expect(throws: QAScriptError.badArgument(step: "click", value: "slide:both")) { try QAScript.parse("click:slide:both") }
+        #expect(throws: QAScriptError.missingArgument("rightclick")) { try QAScript.parse("rightclick") }
+        #expect(throws: QAScriptError.badArgument(step: "rightclick", value: "video")) { try QAScript.parse("rightclick:video") }
+        #expect(throws: QAScriptError.missingArgument("scroll")) { try QAScript.parse("scroll") }
+        #expect(throws: QAScriptError.badArgument(step: "scroll", value: "sideways:notes")) { try QAScript.parse("scroll:sideways:notes") }
+        #expect(throws: QAScriptError.badArgument(step: "scroll", value: "down")) { try QAScript.parse("scroll:down") }
+    }
+
     @Test func resetTimerStep() throws {
         #expect(try QAScript.parse("key:p,resettimer,quit") == [.key("p"), .resetTimer, .quit])
     }

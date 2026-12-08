@@ -68,7 +68,11 @@ final class QAHarness {
             switch step {
             case .key(let name):
                 if let input = KeyInput.fromQAKeyName(name) {
-                    controller.handleKey(input)
+                    if controller.presenter.isEditingCounter {
+                        typeIntoCounter(input)  // the real event path: the key monitor must let the field have it
+                    } else {
+                        controller.handleKey(input)
+                    }
                 } else {
                     qaPrint("unknown key \(name)")
                 }
@@ -92,6 +96,10 @@ final class QAHarness {
                 }
             case .clickVideo:
                 clickVideo()
+            case .click(let target, let secondary):
+                click(target, secondary: secondary)
+            case .scroll(let down, let target):
+                scroll(down: down, over: target)
             case .alert(let confirm):
                 // The alert may already have been answered (it can appear while an earlier step waits) or may
                 // still be on its way (`q` quits from a deferred call): wait up to 2 s.
@@ -230,6 +238,73 @@ final class QAHarness {
         controller.handleClick(pageIndex: page, pointInPage: center)
     }
 
+    // MARK: - Pointer and text input
+
+    private func pointerView(_ target: QAPointerTarget) -> (window: NSWindow, view: NSView) {
+        let presenter = controller.presenter!
+        switch target {
+        case .slide(.audience): return (controller.audience.window, controller.audience.slideView)
+        case .slide(.presenter): return (presenter.window, presenter.currentView)
+        case .notes: return (presenter.window, presenter.notesTextView)
+        case .preview: return (presenter.window, presenter.nextView)
+        case .counter: return (presenter.window, presenter.counterView)
+        }
+    }
+
+    /// A synthetic click at the centre of the target, through `NSWindow.sendEvent` (hit testing included). The
+    /// matching mouse-up is queued first so views that track the mouse (the notes text) return at once.
+    /// Navigation clicks share the 30 ms throttle of real input: put `wait:40` between two of them.
+    /// `click:counter` focuses the field directly instead (see `QAStep.click`).
+    private func click(_ target: QAPointerTarget, secondary: Bool) {
+        if target == .counter {
+            controller.presenter.beginEditingCounter()
+            return
+        }
+        let (window, view) = pointerView(target)
+        let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        let now = ProcessInfo.processInfo.systemUptime
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(
+                with: type, location: center, modifierFlags: [], timestamp: now, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+        }
+        guard let down = event(secondary ? .rightMouseDown : .leftMouseDown),
+            let up = event(secondary ? .rightMouseUp : .leftMouseUp)
+        else { return }
+        NSApp.postEvent(up, atStart: false)
+        window.sendEvent(down)
+    }
+
+    /// A synthetic mouse-wheel notch delivered to the target view (a trackpad gesture cannot be synthesised
+    /// here; `ScrollStepper` has its unit tests).
+    private func scroll(down: Bool, over target: QAPointerTarget) {
+        guard let cg = CGEvent(
+            scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: down ? -1 : 1, wheel2: 0, wheel3: 0),
+            let event = NSEvent(cgEvent: cg)
+        else { return }
+        let (_, view) = pointerView(target)
+        if target == .notes, let scrollView = view.enclosingScrollView {
+            scrollView.scrollWheel(with: event)
+        } else {
+            view.scrollWheel(with: event)
+        }
+    }
+
+    /// Delivers a key to the presenter window through `NSApp.sendEvent`, i.e. through the key monitor, as a
+    /// keyboard would while the counter field is being edited.
+    private func typeIntoCounter(_ input: KeyInput) {
+        let window = controller.presenter.window
+        var flags: NSEvent.ModifierFlags = []
+        if input.shift { flags.insert(.shift) }
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: input.characters,
+            charactersIgnoringModifiers: input.characters, isARepeat: false,
+            keyCode: input.keyCode == KeyCode.unknown ? 0 : input.keyCode)
+        else { return }
+        NSApp.sendEvent(event)
+    }
+
     // MARK: - Output
 
     private func writeShot(_ name: String) async {
@@ -296,6 +371,9 @@ final class QAHarness {
         windows["keyWindow"] = audience.window.isKeyWindow ? "audience" : (presenter.window.isKeyWindow ? "presenter" : "none")
         state["windows"] = windows
         state["clock"] = presenter.clockText
+        state["counterField"] = presenter.counterFieldText
+        state["counterEditing"] = presenter.isEditingCounter
+        state["notesScrollOffset"] = presenter.notesScrollOffset
         state["timerText"] = presenter.timerText
         state["estimateLabels"] = presenter.estimateTexts
         state["audienceBlackedOut"] = audience.slideView.blackedOut

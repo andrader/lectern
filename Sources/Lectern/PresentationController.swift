@@ -306,13 +306,18 @@ final class PresentationController {
         let command = mapper.handle(input)
         let after = mapper.gotoBuffer
         if before != after { notify(.goto) }
-        if hardware, Self.isNavigation(command) {
-            let now = ProcessInfo.processInfo.systemUptime
-            if now - lastNavigationUptime < Self.navigationThrottle { return true }
-            lastNavigationUptime = now
-        }
+        if hardware, Self.isNavigation(command), !navigationAllowed() { return true }
         if command != .none { perform(command) }
         return command != .none || before != nil || after != nil
+    }
+
+    /// The throttle shared by every hardware navigation input (keys, clicks, the wheel): one step per 30 ms,
+    /// so a bouncing clicker or a spinning wheel cannot skip pages.
+    private func navigationAllowed() -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastNavigationUptime < Self.navigationThrottle { return false }
+        lastNavigationUptime = now
+        return true
     }
 
     func perform(_ command: KeyCommand) {
@@ -363,17 +368,16 @@ final class PresentationController {
         didNavigate(navigator.go(to: number - 1))
     }
 
-    /// Committed `g` buffer: a page label first (cycling through repeated labels), else a 1-based page number.
-    private func gotoPage(_ text: String) {
-        let matches = deck.labels.indices(forLabel: text)
-        if !matches.isEmpty {
-            let target = matches.first { $0 > navigator.current } ?? matches[0]
-            didNavigate(navigator.go(to: target))
-        } else if let number = Int(text), number >= 1, number <= deck.pageCount {
-            didNavigate(navigator.go(to: number - 1))
-        } else {
+    /// Committed `g` buffer or counter text (see `GotoResolver`); an unknown target beeps. Returns whether it
+    /// named a page.
+    @discardableResult
+    func gotoPage(_ text: String) -> Bool {
+        guard let target = GotoResolver.target(for: text, labels: deck.labels, current: navigator.current) else {
             NSSound.beep()
+            return false
         }
+        didNavigate(navigator.go(to: target))
+        return true
     }
 
     private func changeNotesFont(by delta: Double) {
@@ -383,14 +387,33 @@ final class PresentationController {
         notify(.notesFont)
     }
 
-    func handleClick(pageIndex: Int, pointInPage: CGPoint) {
-        if videoController?.handleClick(pageIndex: pageIndex, pointInPage: pointInPage) == true { return }
-        // A click on an internal link (e.g. the backup index) jumps like a keyboard go-to. Only the page
-        // being shown is clickable, so a click raced by a page change cannot jump from a stale page.
-        guard pageIndex == navigator.current,
-            let target = deck.internalLinkTarget(at: pageIndex, point: pointInPage)
-        else { return }
-        didNavigate(navigator.go(to: target))
+    /// A left click on the current slide of either window; `pointInPage` is nil outside the page (the
+    /// letterbox). A video link plays, an internal link (e.g. the backup index) jumps like a keyboard go-to,
+    /// anything else goes to the next page. Only the page being shown is clickable, so a click raced by a
+    /// page change cannot act on a stale page.
+    func handleClick(pageIndex: Int, pointInPage: CGPoint?) {
+        guard pageIndex == navigator.current else { return }
+        if let point = pointInPage {
+            if videoController?.handleClick(pageIndex: pageIndex, pointInPage: point) == true { return }
+            if let target = deck.internalLinkTarget(at: pageIndex, point: point) {
+                didNavigate(navigator.go(to: target))
+                return
+            }
+        }
+        guard navigationAllowed() else { return }
+        didNavigate(navigator.next())
+    }
+
+    /// A right click (or control-click) on the current slide: the previous page.
+    func handleSecondaryClick() {
+        guard navigationAllowed() else { return }
+        didNavigate(navigator.previous())
+    }
+
+    /// A page step from the mouse wheel or a trackpad gesture over the current slide (see `ScrollStepper`).
+    func handleScrollStep(_ step: ScrollStep) {
+        guard navigationAllowed() else { return }
+        didNavigate(step == .next ? navigator.next() : navigator.previous())
     }
 
     // MARK: - Reload

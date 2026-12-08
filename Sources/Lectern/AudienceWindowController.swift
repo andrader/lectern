@@ -43,7 +43,9 @@ final class AudienceWindowController: NSObject, PresentationObserver, NSWindowDe
         slideView.onClick = { [unowned controller] page, point in
             controller.handleClick(pageIndex: page, pointInPage: point)
         }
-        slideView.onDisplay = { [unowned controller] page in
+        slideView.onSecondaryClick = { [unowned controller] in controller.handleSecondaryClick() }
+        slideView.onScrollStep = { [unowned controller] in controller.handleScrollStep($0) }
+        slideView.onDisplay = {[unowned controller] page in
             controller.audienceDidDisplay(page: page)
         }
     }

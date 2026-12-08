@@ -1,7 +1,8 @@
 import AppKit
 import LecternCore
 
-/// The speaker's window: current slide, next slide, notes, timer, clock, counter and indicators.
+/// The speaker's window. Left column: the current slide at the top with the notes under it. Right column: the
+/// next slide, then the slide counter, the timer with its estimates and buttons, and the clock.
 @MainActor
 final class PresenterWindowController: NSObject, PresentationObserver, NSWindowDelegate {
     static let defaultSize = NSSize(width: 1280, height: 800)
@@ -11,9 +12,8 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
     let nextView: SlideView
     private unowned let controller: PresentationController
 
-    private let counter = CounterLabel()
+    private let counter = CounterView()
     private let timerView = ClockTimerView()
-    private let clockLabel = makeLabel("", size: 30, weight: .medium, monospacedDigits: true)
     private let nextCaption = makeLabel("NEXT", size: 13, weight: .semibold, color: Theme.secondary)
     private let notesCaption = makeLabel("NOTES", size: 13, weight: .semibold, color: Theme.secondary)
     private let endLabel = makeLabel("End of presentation", size: 16, weight: .medium, color: Theme.secondary)
@@ -60,7 +60,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         super.init()
         window.delegate = self
 
-        let root = NSView()
+        let root = PresenterRootView()
         root.wantsLayer = true
         root.layer?.backgroundColor = Theme.background.cgColor
         window.contentView = root
@@ -69,7 +69,10 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         buildLayout(in: root, deck: deck)
 
         currentView.onClick = { [unowned controller] page, point in controller.handleClick(pageIndex: page, pointInPage: point) }
-        timerView.onStartPause = { [unowned controller] in controller.perform(.toggleTimer) }
+        currentView.onSecondaryClick = { [unowned controller] in controller.handleSecondaryClick() }
+        currentView.onScrollStep = { [unowned controller] in controller.handleScrollStep($0) }
+        counter.onCommit = { [unowned controller] in controller.gotoPage($0) }
+        timerView.onStartPause = {[unowned controller] in controller.perform(.toggleTimer) }
         timerView.onReset = { [unowned controller] in controller.perform(.resetTimer) }
 
         // 4 Hz so the displayed seconds never lag the real ones by up to a second.
@@ -122,26 +125,23 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
     private func buildLayout(in root: NSView, deck: Deck) {
         let margin: CGFloat = 16
-        let stage = NSView()
+        let leftColumn = NSView()
         let rightColumn = NSView()
-        let bar = NSView()
-        for view in [stage, rightColumn, bar] {
+        for view in [leftColumn, rightColumn] {
             view.translatesAutoresizingMaskIntoConstraints = false
             root.addSubview(view)
         }
-        stage.addSubview(currentView)
+        leftColumn.addSubview(currentView)
         currentView.addSubview(blackoutBadge)
         currentView.addSubview(gotoHUD)
+        leftColumn.addSubview(notesCaption)
+        leftColumn.addSubview(notesScroll)
         rightColumn.addSubview(nextCaption)
         rightColumn.addSubview(nextView)
         nextView.addSubview(endLabel)
-        rightColumn.addSubview(notesCaption)
-        rightColumn.addSubview(notesScroll)
-        for view in [counter, timerView, clockLabel] {
-            bar.addSubview(view)
-        }
+        rightColumn.addSubview(counter)
+        rightColumn.addSubview(timerView)
         blackoutBadge.isHidden = true
-        clockLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         endLabel.translatesAutoresizingMaskIntoConstraints = false
         endLabel.isHidden = true
 
@@ -152,74 +152,65 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
         // "Fill" preferences stay below the window's size-stay-put priority (500): above it, Auto Layout
         // resizes the window to make them satisfiable instead of fitting the slides into the window.
         let fillPriority = NSLayoutConstraint.Priority(400)
-        let widthFill = currentView.widthAnchor.constraint(equalTo: stage.widthAnchor)
+        // The current slide fills its column's width, as far as the notes' minimum height allows: a slide
+        // taller than that shrinks (and sits in the middle of the column).
+        let widthFill = currentView.widthAnchor.constraint(equalTo: leftColumn.widthAnchor)
         widthFill.priority = fillPriority
-        let heightFill = currentView.heightAnchor.constraint(equalTo: stage.heightAnchor)
-        heightFill.priority = fillPriority
+        let notesMinHeight = notesScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 100)
+        notesMinHeight.priority = NSLayoutConstraint.Priority(999)
         // The next slide fits its column by aspect: width fills the column unless the height cap bites.
         let nextWidthFill = nextView.widthAnchor.constraint(equalTo: rightColumn.widthAnchor)
         nextWidthFill.priority = fillPriority
-        let notesMinHeight = notesScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80)
-        notesMinHeight.priority = NSLayoutConstraint.Priority(999)
-        // Timer stays centred while it can; it yields to the counter and the clock before they truncate.
-        let timerCentred = timerView.centerXAnchor.constraint(equalTo: bar.centerXAnchor)
-        timerCentred.priority = NSLayoutConstraint.Priority(249)
 
         NSLayoutConstraint.activate([
-            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: margin),
-            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -margin),
-            bar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-            bar.heightAnchor.constraint(equalToConstant: 64),
+            leftColumn.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: margin),
+            leftColumn.topAnchor.constraint(equalTo: root.topAnchor, constant: margin),
+            leftColumn.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -margin),
+            leftColumn.trailingAnchor.constraint(equalTo: rightColumn.leadingAnchor, constant: -margin),
 
-            stage.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: margin),
-            stage.topAnchor.constraint(equalTo: root.topAnchor, constant: margin),
-            stage.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -8),
-            stage.trailingAnchor.constraint(equalTo: rightColumn.leadingAnchor, constant: -margin),
-
-            rightColumn.topAnchor.constraint(equalTo: root.topAnchor, constant: margin),
+            rightColumn.topAnchor.constraint(equalTo: leftColumn.topAnchor),
+            rightColumn.bottomAnchor.constraint(equalTo: leftColumn.bottomAnchor),
             rightColumn.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -margin),
-            rightColumn.bottomAnchor.constraint(equalTo: bar.topAnchor, constant: -8),
-            rightColumn.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: 0.36),
+            rightColumn.widthAnchor.constraint(equalTo: root.widthAnchor, multiplier: 0.30),
 
-            currentView.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
-            currentView.centerYAnchor.constraint(equalTo: stage.centerYAnchor),
-            currentView.widthAnchor.constraint(lessThanOrEqualTo: stage.widthAnchor),
-            currentView.heightAnchor.constraint(lessThanOrEqualTo: stage.heightAnchor),
+            // Left column: the current slide at the top, the notes under it.
+            currentView.topAnchor.constraint(equalTo: leftColumn.topAnchor),
+            currentView.centerXAnchor.constraint(equalTo: leftColumn.centerXAnchor),
+            currentView.widthAnchor.constraint(lessThanOrEqualTo: leftColumn.widthAnchor),
             currentAspect,
-            widthFill, heightFill,
+            widthFill, notesMinHeight,
 
             blackoutBadge.topAnchor.constraint(equalTo: currentView.topAnchor, constant: 12),
             blackoutBadge.leadingAnchor.constraint(equalTo: currentView.leadingAnchor, constant: 12),
             gotoHUD.centerXAnchor.constraint(equalTo: currentView.centerXAnchor),
             gotoHUD.bottomAnchor.constraint(equalTo: currentView.bottomAnchor, constant: -16),
 
+            notesCaption.topAnchor.constraint(equalTo: currentView.bottomAnchor, constant: 12),
+            notesCaption.leadingAnchor.constraint(equalTo: leftColumn.leadingAnchor),
+            notesCaption.trailingAnchor.constraint(equalTo: leftColumn.trailingAnchor),
+            notesScroll.topAnchor.constraint(equalTo: notesCaption.bottomAnchor, constant: 6),
+            notesScroll.leadingAnchor.constraint(equalTo: leftColumn.leadingAnchor),
+            notesScroll.trailingAnchor.constraint(equalTo: leftColumn.trailingAnchor),
+            notesScroll.bottomAnchor.constraint(equalTo: leftColumn.bottomAnchor),
+
+            // Right column: the next slide, then the counter and the timer block (which ends with the clock).
             nextCaption.topAnchor.constraint(equalTo: rightColumn.topAnchor),
             nextCaption.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
             nextCaption.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
             nextView.topAnchor.constraint(equalTo: nextCaption.bottomAnchor, constant: 6),
             nextView.centerXAnchor.constraint(equalTo: rightColumn.centerXAnchor),
             nextView.widthAnchor.constraint(lessThanOrEqualTo: rightColumn.widthAnchor),
-            nextView.heightAnchor.constraint(lessThanOrEqualTo: rightColumn.heightAnchor, multiplier: 0.45),
-            nextAspect,
-            nextWidthFill, notesMinHeight,
+            nextView.heightAnchor.constraint(lessThanOrEqualTo: rightColumn.heightAnchor, multiplier: 0.4),
+            nextAspect, nextWidthFill,
             endLabel.centerXAnchor.constraint(equalTo: nextView.centerXAnchor),
             endLabel.centerYAnchor.constraint(equalTo: nextView.centerYAnchor),
-            notesCaption.topAnchor.constraint(equalTo: nextView.bottomAnchor, constant: 14),
-            notesCaption.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
-            notesCaption.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
-            notesScroll.topAnchor.constraint(equalTo: notesCaption.bottomAnchor, constant: 6),
-            notesScroll.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
-            notesScroll.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
-            notesScroll.bottomAnchor.constraint(equalTo: rightColumn.bottomAnchor),
 
-            counter.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-            counter.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            timerCentred,
-            counter.trailingAnchor.constraint(lessThanOrEqualTo: timerView.leadingAnchor, constant: -12),
-            timerView.trailingAnchor.constraint(lessThanOrEqualTo: clockLabel.leadingAnchor, constant: -12),
-            timerView.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            clockLabel.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-            clockLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            counter.topAnchor.constraint(equalTo: nextView.bottomAnchor, constant: 14),
+            counter.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
+            counter.trailingAnchor.constraint(lessThanOrEqualTo: rightColumn.trailingAnchor),
+            timerView.topAnchor.constraint(equalTo: counter.bottomAnchor, constant: 10),
+            timerView.leadingAnchor.constraint(equalTo: rightColumn.leadingAnchor),
+            timerView.trailingAnchor.constraint(equalTo: rightColumn.trailingAnchor),
         ])
     }
 
@@ -273,7 +264,7 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
     private func tick() {
         let now = Date()
-        clockLabel.stringValue = clockFormatter.string(from: now)
+        timerView.clockText = clockFormatter.string(from: now)
         guard let state = lastState else { return }
         timerView.update(
             elapsed: controller.timerElapsed(at: now),
@@ -282,6 +273,11 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
             targetMinutes: state.timerTargetMinutes,
             speech: controller.speechReadout(at: now)
         )
+    }
+
+    /// Losing focus abandons a half-typed counter.
+    func windowDidResignKey(_ notification: Notification) {
+        counter.cancelEditing()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -300,7 +296,18 @@ final class PresenterWindowController: NSObject, PresentationObserver, NSWindowD
 
     // MARK: - QA
 
-    var clockText: String { clockLabel.stringValue }
+    var notesTextView: NSTextView { notesText }
+    var notesScrollOffset: CGFloat { notesScroll.contentView.bounds.origin.y }
+    /// The counter field's text and whether it is being edited.
+    var counterFieldText: String { counter.fieldText }
+    var isEditingCounter: Bool { counter.isEditing }
+    /// Focuses the counter field as a click on it does.
+    func beginEditingCounter() {
+        window.makeKeyAndOrderFront(nil)
+        counter.beginEditing()
+    }
+    var counterView: NSView { counter }
+    var clockText: String { timerView.clockText }
     var timerText: String { TimerModel.format(controller.timerElapsed()) }
     var slideTimeText: String { timerView.slideText }
     var estimateTexts: [String] { [timerView.slideText, timerView.totalText, timerView.endText] }

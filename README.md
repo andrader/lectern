@@ -114,6 +114,21 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 | `v` | Start / stop the video on the current page |
 | `q`, Esc | Quit. Asks for confirmation while presenting (audience full screen, or timer running); otherwise quits at once. Cmd+Q behaves the same. |
 
+### Mouse
+
+On the current slide, in the presenter window and in the audience window:
+
+| Input | Action |
+|---|---|
+| Left click | Next page |
+| Right click, control-click | Previous page |
+| Wheel down / scroll toward later content | Next page |
+| Wheel up | Previous page |
+
+A click on a video link plays the video, and a click on an internal PDF link (such as the backup index) follows it; both take precedence over going to the next page. Clicks on the notes, the counter, the buttons and the next-slide preview do not navigate, and scrolling over the notes scrolls the notes. A mouse-wheel notch is one page. A trackpad gesture is one page, whatever its length: Lectern acts once when the gesture has moved far enough (30 points) and ignores the rest of it and its momentum, so a flick does not skip slides. Mostly horizontal scrolling is ignored. The direction follows the system's natural-scrolling setting (moving the content up, toward later slides, is next). Mouse navigation uses the same 30 ms throttle as the keys.
+
+The slide counter in the presenter console is a field: click it, type a page label or number and press Return to jump there, with the same matching as `g` (labels first, then page numbers, cycling through repeated labels; an unknown target beeps). Esc, or clicking elsewhere or switching windows, restores the display. While the field is being edited every key goes to the field (arrows, `b`, Esc and the others do nothing else); after Return or Esc the keys work as before.
+
 Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus (Edit > Copy and Select All work on the notes text; click the notes first). Other keys without a function are swallowed, so there is no error beep during a talk.
 
 Bluetooth camera-shutter remotes (the cheap ones sold as "Selfie" or "AB Shutter3") are supported too. They send Volume Up and Volume Down, alternating, on each press. Lectern takes over any connected HID device whose product name contains "Selfie" or "Shutter" (case-insensitive; `--remote NAME` replaces these names, `--no-remote` turns the feature off). The device is opened exclusively, so the Mac volume does not change. The remote has one button, read as three gestures: a single press (a tap) goes to the next page after a short 250 ms wait (to see whether a second press follows), two quick presses go back one page, and holding the button (about a fifth of a second or more) always goes to the next page.
@@ -136,11 +151,11 @@ Navigation is by physical page: every PDF page, including overlay (build) pages,
 
 ## Presenter console
 
-Current slide (large), next slide, notes, and a bottom bar with the slide counter, timer (Start/Pause/Reset buttons) and clock. The counter reads `label / total`; when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer. The layout adapts from the minimum window size (900x560) up to 4K, and to 4:3, 16:9 or portrait decks: the current slide is centred, the next slide is capped at 45% of the column height, and the notes keep a minimum height. Pages with a `/Rotate` entry are displayed rotated, and video link rectangles follow the rotation.
+Two columns. The left one has the current slide at the top, as wide as the column allows, with the notes directly under it filling the rest. The right one (30% of the window width) has the next slide at the top and under it the slide counter, the timer (with its estimate lines and Start/Pause/Reset buttons) and the clock; there is no bottom bar. The counter reads `label / total`, with the current page in an editable field (see "Mouse"); when the page label differs from the page number it reads `label (p N) / total`, which keeps repeated labels unambiguous. When the deck has a `duration` in its pdfpc file the target is shown next to the timer. The layout adapts from the minimum window size (900x560) up to 4K, and to 4:3, 16:9 or portrait decks: a slide too tall for its column shrinks (and is centred in it) so that the notes keep a minimum height of 100 pt, and the next slide is capped at 40% of the column height. Pages with a `/Rotate` entry are displayed rotated, and video link rectangles follow the rotation.
 
 ### Speaking-time estimates
 
-The bar estimates how long each slide takes to say from its speaker notes (the notes are taken as the spoken text only), and the whole talk. Three small lines sit next to the timer:
+The console estimates how long each slide takes to say from its speaker notes (the notes are taken as the spoken text only), and the whole talk. Three small lines sit under the timer:
 
 ```
 slide 00:42 / ~01:05      this slide: time so far / estimate
@@ -275,11 +290,15 @@ Steps:
 | `shot[:name]` | Write `<name>-audience.png` and `<name>-presenter.png`, plus the state file. While a video is active its current frame is composited into each PNG at the video layer's frame, so the PNG shows what is on screen |
 | `resize:<audience\|presenter>:<W>x<H>` | Set a window's content size (for layout checks, e.g. `resize:presenter:900x560`) |
 | `alert:confirm`, `alert:cancel` | Answer the quit confirmation (the normal blocking alert; a run-loop timer presses the button). The step waits up to 2 s for the alert to appear. The state file records `alertShown`, `alertTitle` and an `alert` object with the alert's window level, visibility and whether it is above the audience window |
-| `state[:name]` | Write `<name>.json` (page, label, counter, note, `speech` (estimates), `estimateLabels` (the three bar lines), `pageCount`, `reloadCount` (how many auto-reloads happened), blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
+| `state[:name]` | Write `<name>.json` (page, label, counter, note, `speech` (estimates), `estimateLabels` (the three estimate lines), `counterField`, `counterEditing`, `notesScrollOffset`, `pageCount`, `reloadCount` (how many auto-reloads happened), blackout, timer, `slideTimings`, notes size, goto buffer, video state, window info, render-cache stats, last page-switch time) |
 | `resettimer` | Timer > Reset (the timer has no reset key) |
 | `open:<absolute pdf path>` | Open that PDF through the same path as File > Open, including the "Replace the running presentation?" confirmation while presenting (answer it with a following `alert:confirm` or `alert:cancel`). The script continues on the new deck. Use with `--timings` to check that the old deck's timings CSV is written before the replacement |
 | `focus:audience`, `focus:presenter` | Make that window key |
 | `click:video` | Click the centre of the current page's video link |
+| `click:slide:<audience\|presenter>`, `rightclick:slide:<audience\|presenter>` | A synthetic left / right click at the centre of that window's current slide, through the window's event path. Navigation clicks share the 30 ms throttle: put `wait:40` between two |
+| `click:notes`, `click:preview` | The same on the notes text or the next-slide preview (neither navigates) |
+| `click:counter` | Focus the counter field for editing. While it is being edited, `key:` steps are delivered as real key events to the presenter window (`key:3,key:enter` types and commits) |
+| `scroll:<down\|up>:slide:<audience\|presenter>`, `scroll:<down\|up>:notes` | One mouse-wheel notch over that view |
 | `quit` | Finish and quit |
 
 Example:

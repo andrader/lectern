@@ -25,6 +25,9 @@ final class KeyHandler {
         guard let controller, NSApp.modalWindow == nil, let window = event.window, controller.owns(window: window) else {
             return false
         }
+        // While text is being edited (the counter field) every key belongs to the field: no navigation, no
+        // shortcuts, Esc cancels the edit instead of quitting.
+        if let text = window.firstResponder as? NSTextView, text.isEditable { return false }
         let flags = event.modifierFlags
         let input = KeyInput(
             characters: event.charactersIgnoringModifiers ?? "",
@@ -36,10 +39,8 @@ final class KeyHandler {
         )
         controller.audience.hideCursorIfFullscreen()
         if controller.handleKey(input, isRepeat: event.isARepeat, hardware: true) { return true }
-        // Swallow stray plain keys so the responder chain does not beep during a talk, unless a text view
-        // that can be edited has focus. Command/Control/Option combinations stay with the menus.
-        if input.command || input.control || input.option { return false }
-        if let text = window.firstResponder as? NSTextView, text.isEditable { return false }
-        return true
+        // Swallow stray plain keys so the responder chain does not beep during a talk. Command/Control/Option
+        // combinations stay with the menus.
+        return !(input.command || input.control || input.option)
     }
 }

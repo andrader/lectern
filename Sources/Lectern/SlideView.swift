@@ -16,7 +16,8 @@ func withoutActions(_ body: () -> Void) {
 /// there is never a white flash. Resizes are debounced (80 ms) before a new render is requested.
 ///
 /// Video hooks: `overlayLayer` sits above the slide and covers the whole view; use `rectOnView(forPageRect:)`
-/// to place things on it, `onLayout` to re-place them, and `onClick` to receive clicks in page space.
+/// to place things on it, `onLayout` to re-place them, and `onClick` to receive clicks in page space. Mouse input
+/// (`onClick`, `onSecondaryClick`, `onScrollStep`) is only reported for views that set the callbacks.
 @MainActor
 final class SlideView: NSView {
     private let cache: RenderCache
@@ -26,8 +27,13 @@ final class SlideView: NSView {
 
     /// Crop box and rotation of a page.
     var pageGeometryProvider: ((Int) -> PageGeometry)?
-    /// Click inside the slide: page index and the point in page space (absolute PDF coordinates).
-    var onClick: ((Int, CGPoint) -> Void)?
+    /// Left click: page index and the point in page space (absolute PDF coordinates), nil outside the page.
+    var onClick: ((Int, CGPoint?) -> Void)?
+    /// Right click or control-click.
+    var onSecondaryClick: (() -> Void)?
+    /// One page step from the wheel or a trackpad gesture; without it scrolling passes to the next responder.
+    var onScrollStep: ((ScrollStep) -> Void)?
+    private var scrollStepper = ScrollStepper()
     /// Called after the slide/overlay frames were recomputed.
     var onLayout: (() -> Void)?
     /// Called when an image for `page` became visible.
@@ -83,6 +89,8 @@ final class SlideView: NSView {
         resizeTask?.cancel()
         resizeTask = nil
         onClick = nil
+        onSecondaryClick = nil
+        onScrollStep = nil
         onLayout = nil
         onDisplay = nil
         pageGeometryProvider = nil
@@ -226,9 +234,57 @@ final class SlideView: NSView {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func mouseDown(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if let pageIndex, let pagePoint = pagePoint(forViewPoint: point) {
-            onClick?(pageIndex, pagePoint)
+        // A click on the slide ends any text editing in the window (the counter field).
+        window?.makeFirstResponder(nil)
+        // Control-click is the right click of a one-button mouse.
+        if event.modifierFlags.contains(.control) {
+            onSecondaryClick?()
+            return
         }
+        guard let pageIndex else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        onClick?(pageIndex, pagePoint(forViewPoint: point))
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(nil)
+        onSecondaryClick?()
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard let onScrollStep else {
+            super.scrollWheel(with: event)
+            return
+        }
+        if let step = scrollStepper.feed(ScrollSample(event)) { onScrollStep(step) }
+    }
+}
+
+extension ScrollPhase {
+    init(_ phase: NSEvent.Phase) {
+        if phase.contains(.began) {
+            self = .began
+        } else if phase.contains(.changed) {
+            self = .changed
+        } else if phase.contains(.ended) {
+            self = .ended
+        } else if phase.contains(.cancelled) {
+            self = .cancelled
+        } else if phase.contains(.mayBegin) {
+            self = .mayBegin
+        } else if phase.contains(.stationary) {
+            self = .stationary
+        } else {
+            self = .absent
+        }
+    }
+}
+
+extension ScrollSample {
+    /// `scrollingDeltaY` already follows the user's natural-scrolling setting: negative is "scroll down".
+    init(_ event: NSEvent) {
+        self.init(
+            deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY),
+            phase: ScrollPhase(event.phase), momentum: ScrollPhase(event.momentumPhase))
     }
 }
