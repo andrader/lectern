@@ -2,8 +2,9 @@ import AppKit
 import IOKit.hid
 import LecternCore
 
-/// Takes over Bluetooth shutter remotes (a device whose product name matches `ShutterRemote`) and turns each
-/// press into "next slide" (after a 250 ms wait) or, for two quick presses, "previous slide". The device is
+/// Takes over Bluetooth shutter remotes (a device whose product name matches `ShutterRemote`) and turns button
+/// downs and ups into gestures (tap, double tap, hold; `ShutterGestureDecoder`) and those into actions
+/// (`RemoteAction`): next / previous slide and play, pause, resume or stop the page's video. The device is
 /// opened exclusively (seized), so its Volume Up / Down presses never reach the system and the Mac volume does
 /// not change. Works whichever app is in front.
 ///
@@ -18,7 +19,7 @@ final class RemoteHandler {
         didSet { cancelPending() }
     }
     private let names: [String]
-    private var decoder = ShutterPressDecoder()
+    private var decoder = ShutterGestureDecoder()
     private var expiry: DispatchWorkItem?
     private var manager: IOHIDManager?
     /// Devices taken over, by object identity (an `IOHIDDevice` is not hashable).
@@ -130,25 +131,33 @@ final class RemoteHandler {
     // MARK: - Input
 
     private func handle(page: Int, usage: Int, value: Int) {
-        guard ShutterRemote.isPress(usagePage: page, usage: usage, value: value) else { return }
+        guard let event = ShutterRemote.buttonEvent(usagePage: page, usage: usage, value: value) else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        // A pending press whose window ended before its timer ran (main thread busy) still advances first.
+        Log.app.debug("remote \(String(describing: event), privacy: .public) at \(now, format: .fixed(precision: 3), privacy: .public)")
+        // A pending press that came due before its timer ran (main thread busy) still counts first.
         if let late = decoder.expire(at: now) {
             expiry?.cancel()
             expiry = nil
-            send(late)
+            perform(late)
         }
-        if let command = decoder.press(at: now) {
-            // A double press: the pending press is gone, so nothing else follows.
-            cancelPending()
-            send(command)
+        let gesture: RemoteGesture?
+        switch event {
+        case .down: gesture = decoder.down(at: now)
+        case .up: gesture = decoder.up(at: now)
+        }
+        if let gesture {
+            // Nothing is pending after a double tap or a hold, so no timer is needed.
+            // (Not `cancelPending()`: the decoder must remember the ups still owed.)
+            expiry?.cancel()
+            expiry = nil
+            perform(gesture)
         } else {
             scheduleExpiry()
         }
     }
 
     /// One main-run-loop work item for the pending press's deadline. It checks the clock again when it fires and
-    /// reschedules if it ran early, so `.next` is never sent before the window has really ended.
+    /// reschedules if it ran early, so a gesture is never reported before it is really due.
     private func scheduleExpiry() {
         expiry?.cancel()
         guard let deadline = decoder.deadline else { return }
@@ -162,8 +171,8 @@ final class RemoteHandler {
 
     private func expire() {
         expiry = nil
-        if let command = decoder.expire(at: ProcessInfo.processInfo.systemUptime) {
-            send(command)
+        if let gesture = decoder.expire(at: ProcessInfo.processInfo.systemUptime) {
+            perform(gesture)
         } else if decoder.deadline != nil {
             scheduleExpiry()
         }
@@ -176,15 +185,27 @@ final class RemoteHandler {
         decoder.reset()
     }
 
-    private func send(_ command: KeyCommand) {
+    /// Maps the gesture to an action with the video state of this moment, and does it.
+    private func perform(_ gesture: RemoteGesture) {
         guard let controller, NSApp.modalWindow == nil else { return }
-        let keyCode: UInt16
-        switch command {
-        case .previous: keyCode = KeyCode.leftArrow
-        case .next: keyCode = KeyCode.rightArrow
-        default: return
-        }
+        let video = controller.videoController
+        let state = video?.remoteState ?? .none
+        let action = RemoteAction.action(for: gesture, video: state)
+        Log.app.debug(
+            "remote \(String(describing: gesture), privacy: .public) video=\(String(describing: state), privacy: .public) -> \(String(describing: action), privacy: .public)"
+        )
         controller.audience.hideCursorIfFullscreen()
+        switch action {
+        case .next: navigate(controller, keyCode: KeyCode.rightArrow)
+        case .previous: navigate(controller, keyCode: KeyCode.leftArrow)
+        case .playVideo: video?.playVideo()
+        case .pauseVideo: video?.pauseVideo()
+        case .resumeVideo: video?.resumeVideo()
+        case .stopVideo: video?.stop()
+        }
+    }
+
+    private func navigate(_ controller: PresentationController, keyCode: UInt16) {
         // The same path as a hardware arrow key: go-to buffer, 30 ms throttle.
         controller.handleKey(KeyInput(keyCode: keyCode), hardware: true)
     }

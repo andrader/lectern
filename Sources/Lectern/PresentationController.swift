@@ -8,12 +8,18 @@ import LecternCore
 /// - `stop()`: stop and hide any video; called on every page change.
 /// - `handleClick(pageIndex:pointInPage:)`: a click on the slide in either window (absolute page space);
 ///   return true when it was consumed (e.g. it hit a video link rect).
+/// - `remoteState` and the play/pause/resume methods: the shutter remote's video controls (see `RemoteAction`;
+///   the remote's "stop" is `stop()`). Playing and resuming make no sound while blacked out.
 /// - `qaState`: merged into the QA state JSON under `"video"`.
 @MainActor
 protocol VideoControlling: AnyObject {
     func toggle()
     func stop()
     func handleClick(pageIndex: Int, pointInPage: CGPoint) -> Bool
+    var remoteState: RemoteVideoState { get }
+    func playVideo()
+    func pauseVideo()
+    func resumeVideo()
     var qaState: [String: Any] { get }
 
     /// QA only: when set before playback starts, the controller keeps a way to read the current video frame

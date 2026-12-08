@@ -116,7 +116,17 @@ The app is looked up in `$LECTERN_APP`, `~/Applications/Lectern.app`, `/Applicat
 
 Clickers that send Page Up / Page Down or the arrow keys work out of the box. Key repeat is accepted for navigation and the notes size, and navigation is throttled to one step per 30 ms so a bouncing clicker cannot skip pages. Keys with Command, Control or Option are left to the menus (Edit > Copy and Select All work on the notes text; click the notes first). Other keys without a function are swallowed, so there is no error beep during a talk.
 
-Bluetooth camera-shutter remotes (the cheap ones sold as "Selfie" or "AB Shutter3") are supported too. They send Volume Up and Volume Down, alternating, on each press. Lectern takes over any connected HID device whose product name contains "Selfie" or "Shutter" (case-insensitive; `--remote NAME` replaces these names, `--no-remote` turns the feature off). The device is opened exclusively, so the Mac volume does not change. A press goes to the next page after a short 250 ms wait (to see whether a second press follows); two quick presses go back one page. Devices are matched by product name only, so other keyboards keep their volume keys. The remote works while another app is in front, but not while an Open panel or alert is up, and navigation is throttled like the keyboard. A remote connected after launch is picked up when it appears and released when it disconnects.
+Bluetooth camera-shutter remotes (the cheap ones sold as "Selfie" or "AB Shutter3") are supported too. They send Volume Up and Volume Down, alternating, on each press. Lectern takes over any connected HID device whose product name contains "Selfie" or "Shutter" (case-insensitive; `--remote NAME` replaces these names, `--no-remote` turns the feature off). The device is opened exclusively, so the Mac volume does not change. The remote has one button, read as three gestures: a single press (a tap) goes to the next page after a short 250 ms wait (to see whether a second press follows), two quick presses go back one page, and holding the button (about a fifth of a second or more) always goes to the next page.
+
+On a page with a video link the same gestures control the video (not when the only link is missing or unsupported: then the remote just navigates):
+
+| Gesture | Video not started | Playing | Paused | Ended |
+|---|---|---|---|---|
+| Single press | Plays | Pauses | Resumes | Next page |
+| Double press | Previous page | Stops the video | Stops the video | Stops the video |
+| Hold | Next page | Next page | Next page | Next page |
+
+Stopping puts the page back as it was before playing (like `v`): a single press then plays the video from the start, and another double press goes back a page. Like clicks, the remote makes no sound while the audience is blacked out: a video played or resumed then starts when the blackout ends. Devices are matched by product name only, so other keyboards keep their volume keys. The remote works while another app is in front, but not while an Open panel or alert is up, and navigation is throttled like the keyboard. A remote connected after launch is picked up when it appears and released when it disconnects.
 
 This needs the Input Monitoring permission (System Settings > Privacy & Security > Input Monitoring). macOS does not show a prompt for it: the first time a matching remote is attached, Lectern is added to that list switched off. Switch it on and relaunch Lectern. Until then the remote does nothing and Lectern logs a message to stderr. With an ad-hoc signed build (see "Build and install"), each rebuild is a new app to macOS: remove the old Lectern entry with − and switch the new one on.
 

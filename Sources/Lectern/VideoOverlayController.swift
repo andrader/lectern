@@ -103,6 +103,51 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
         missing = false
     }
 
+    // The shutter remote's controls (see `RemoteAction`). Like clicks, none of them makes sound while the
+    // audience is blacked out: what would play is deferred to the end of the blackout (`pausedByBlackout`).
+
+    var remoteState: RemoteVideoState {
+        if let player {
+            if ended { return .ended }
+            // A video held back by a blackout is still "playing" as far as the user is concerned.
+            return player.rate > 0 || pausedByBlackout ? .playing : .paused
+        }
+        // A missing, unsupported or failed video shows a badge: the remote just navigates.
+        guard badge == nil, let first = controller.deck.videoLinks(at: currentPage).first, Self.isPlayable(first) else {
+            return .none
+        }
+        return .notStarted
+    }
+
+    func playVideo() {
+        if link != nil {
+            resumeVideo()
+        } else {
+            guard badge == nil, let first = controller.deck.videoLinks(at: currentPage).first else { return }
+            start(first)
+        }
+    }
+
+    func pauseVideo() {
+        guard let player else { return }
+        pausedByBlackout = false
+        player.pause()
+    }
+
+    func resumeVideo() {
+        guard let player else { return }
+        if ended {
+            ended = false
+            player.seek(to: .zero)
+        }
+        if controller.blackout {
+            pausedByBlackout = true
+            return
+        }
+        pausedByBlackout = false
+        player.play()
+    }
+
     func handleClick(pageIndex: Int, pointInPage: CGPoint) -> Bool {
         guard pageIndex == currentPage,
             let hit = controller.deck.videoLinks(at: pageIndex).first(where: { $0.rectInPage.contains(pointInPage) })
@@ -187,11 +232,22 @@ final class VideoOverlayController: VideoControlling, PresentationObserver {
 
     // MARK: - Playback
 
+    private static func fileExists(_ target: VideoLink) -> Bool {
+        // Checked when needed, not at deck load: the file may have been copied in (or removed) since.
+        FileManager.default.fileExists(atPath: target.url.path)
+    }
+
+    private static func isSupported(_ target: VideoLink) -> Bool {
+        VideoLinkResolver.playableExtensions.contains(target.url.pathExtension.lowercased())
+    }
+
+    private static func isPlayable(_ target: VideoLink) -> Bool {
+        fileExists(target) && isSupported(target)
+    }
+
     private func start(_ target: VideoLink) {
-        let ext = target.url.pathExtension.lowercased()
-        // Checked now, not at deck load: the file may have been copied in (or removed) since.
-        let exists = FileManager.default.fileExists(atPath: target.url.path)
-        guard exists, VideoLinkResolver.playableExtensions.contains(ext) else {
+        let exists = Self.fileExists(target)
+        guard exists, Self.isSupported(target) else {
             Log.app.warning("Video missing or unsupported: \(target.url.path)")
             missing = true
             lastError = exists ? "unsupported" : "missing"
