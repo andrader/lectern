@@ -11,7 +11,7 @@ default:
 build:
     swift build -c release
 
-# Assemble and ad-hoc sign build/Lectern.app
+# Assemble and sign build/Lectern.app
 app: build
     scripts/bundle.sh
 
@@ -21,7 +21,9 @@ install: app
     set -euo pipefail
     mkdir -p "{{ install_dir }}" "{{ removed }}"
     if [ -e "{{ install_dir }}/Lectern.app" ]; then
-        mv "{{ install_dir }}/Lectern.app" "{{ removed }}/Lectern.app.$(date +%H%M%S)"
+        old="{{ removed }}/Lectern.app.$(date +%H%M%S)"
+        mv "{{ install_dir }}/Lectern.app" "$old"
+        scripts/lsunregister.sh "$old"
     fi
     ditto build/Lectern.app "{{ install_dir }}/Lectern.app"
     echo "installed {{ install_dir }}/Lectern.app"
@@ -51,5 +53,9 @@ clean:
     set -euo pipefail
     mkdir -p "{{ removed }}"
     for d in build .build; do
-        if [ -e "$d" ]; then mv "$d" "{{ removed }}/$d.$(date +%H%M%S)"; fi
+        if [ -e "$d" ]; then
+            old="{{ removed }}/$d.$(date +%H%M%S)"
+            mv "$d" "$old"
+            scripts/lsunregister.sh "$old"
+        fi
     done

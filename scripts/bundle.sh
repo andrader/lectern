@@ -20,7 +20,9 @@ fi
 if [[ -e "$APP" ]]; then
     DEST="${TMPDIR:-/tmp}/lectern-removed-$(date +%Y%m%d)"
     mkdir -p "$DEST"
-    mv "$APP" "$DEST/Lectern.app.$(date +%H%M%S)"
+    OLD="$DEST/Lectern.app.$(date +%H%M%S)"
+    mv "$APP" "$OLD"
+    scripts/lsunregister.sh "$OLD"
 fi
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
