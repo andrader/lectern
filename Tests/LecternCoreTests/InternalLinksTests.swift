@@ -85,9 +85,15 @@ struct InternalLinksTests {
         let url = URL(fileURLWithPath: "/Users/rubens/projects/masters/thesis/defense/main.pdf")
         guard let doc = PDFDocument(url: url), doc.pageCount > 53 else { return }
         let links = InternalLinks.scan(doc)
-        // Index page 51 (0-based 50): first entry goes to page 54, the Index link on backup pages to page 51.
-        #expect(links[50]?.count == 12)
-        #expect(links[50]?.first?.targetPage == 53)
-        #expect(links[53]?.last?.targetPage == 50)
+        // The deck changes, so no page numbers are pinned: its first backup index page has
+        // at least ten forward links (plus its own "Index" link; the section navigation of
+        // the main slides has eight), and the first backup it points to links back to it.
+        let index = try #require(
+            links.keys.sorted().first { page in
+                (links[page] ?? []).filter { $0.targetPage > page }.count >= 10
+            })
+        let firstBackup = try #require(links[index]?.first?.targetPage)
+        #expect(firstBackup > index)
+        #expect(links[firstBackup]?.contains { $0.targetPage == index } == true)
     }
 }
