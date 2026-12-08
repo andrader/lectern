@@ -30,7 +30,7 @@ These come from the test deck in `TestFixtures/`, captured with the QA harness (
 The recipes are run with [`just`](https://github.com/casey/just) (`brew install just`); `just` alone lists them.
 
 ```sh
-just app        # swift build -c release, then assemble and ad-hoc sign build/Lectern.app
+just app        # swift build -c release, then assemble and sign build/Lectern.app
 just install    # copy the app to ~/Applications and the `lectern` command to ~/.local/bin
 just test       # swift test (Swift Testing, runs headless)
 just fixtures   # regenerate TestFixtures/ (needs typst and ffmpeg; generated files are committed)
@@ -39,6 +39,8 @@ just clean      # move build/ and .build/ aside into $TMPDIR/lectern-removed-YYY
 ```
 
 `just install` moves an existing `~/Applications/Lectern.app` to `$TMPDIR/lectern-removed-YYYYMMDD/` before copying the new one. The `lectern` command is only installed when `~/.local/bin` exists; otherwise `just install` tells you how to create it and add it to your `PATH`.
+
+Signing: `just app` signs with the first valid "Apple Development" identity in your keychain (any free Apple ID gives you one through Xcode > Settings > Accounts), or with the identity named in `LECTERN_SIGN_IDENTITY`. With a real identity macOS sees every build as the same app, so permissions such as Input Monitoring (needed for shutter remotes) survive rebuilds. Without one, or with `LECTERN_SIGN_IDENTITY=-`, the app is ad-hoc signed and every build is a new app to macOS: such permissions must be granted again after each build. The first build may ask for keychain access for `codesign`; choose Always Allow.
 
 ### Releases
 
@@ -116,7 +118,7 @@ Clickers that send Page Up / Page Down or the arrow keys work out of the box. Ke
 
 Bluetooth camera-shutter remotes (the cheap ones sold as "Selfie" or "AB Shutter3") are supported too. They send Volume Up and Volume Down, alternating, on each press. Lectern takes over any connected HID device whose product name contains "Selfie" or "Shutter" (case-insensitive; `--remote NAME` replaces these names, `--no-remote` turns the feature off). The device is opened exclusively, so the Mac volume does not change. A press goes to the next page after a short 250 ms wait (to see whether a second press follows); two quick presses go back one page. Devices are matched by product name only, so other keyboards keep their volume keys. The remote works while another app is in front, but not while an Open panel or alert is up, and navigation is throttled like the keyboard. A remote connected after launch is picked up when it appears and released when it disconnects.
 
-This needs the Input Monitoring permission (System Settings > Privacy & Security > Input Monitoring). macOS does not show a prompt for it: the first time a matching remote is attached, Lectern is added to that list switched off. Switch it on and relaunch Lectern. Until then the remote does nothing and Lectern logs a message to stderr. A rebuilt app with an ad-hoc signature may need it switched on again.
+This needs the Input Monitoring permission (System Settings > Privacy & Security > Input Monitoring). macOS does not show a prompt for it: the first time a matching remote is attached, Lectern is added to that list switched off. Switch it on and relaunch Lectern. Until then the remote does nothing and Lectern logs a message to stderr. With an ad-hoc signed build (see "Build and install"), each rebuild is a new app to macOS: remove the old Lectern entry with − and switch the new one on.
 
 Navigation is by physical page: every PDF page, including overlay (build) pages, is shown to the audience. Pages marked `hidden` in the pdfpc file are skipped by next/previous, Home/End and go-to. The next-slide preview shows the next visible page.
 
@@ -283,4 +285,4 @@ At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>` (window nu
 - Only one presentation per app instance; opening a second PDF in a running instance replaces the first (after a confirmation while presenting).
 - Links other than local video files (web links, page jumps) are not followed.
 - Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers (including Bluetooth shutter remotes and the Input Monitoring permission) are checked manually; automated QA runs windowed on a single screen.
-- The app is ad-hoc signed, not notarised: build and install it locally.
+- The app is not notarised (release builds are ad-hoc signed; local builds use your Apple Development identity when there is one): build and install it locally.

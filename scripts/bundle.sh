@@ -1,5 +1,5 @@
 #!/bin/bash
-# Assemble build/Lectern.app from the release executable and ad-hoc sign it.
+# Assemble build/Lectern.app from the release executable and sign it (see the signing identity below).
 # Run from anywhere; expects `swift build -c release` to have been done.
 set -euo pipefail
 
@@ -31,5 +31,18 @@ if [[ -f Resources/AppIcon.icns ]]; then
 fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-codesign --force --deep -s - "$APP"
-echo "built $APP (version $VERSION)"
+# Signing identity: LECTERN_SIGN_IDENTITY if set ("-" forces ad-hoc), else the first valid "Apple Development"
+# identity in the keychain, else ad-hoc. A real identity gives a designated requirement that does not change
+# between builds, so macOS keeps permissions such as Input Monitoring; an ad-hoc signature is tied to the binary's
+# hash, so every build is a new app to macOS.
+IDENTITY="${LECTERN_SIGN_IDENTITY:-}"
+if [[ -z "$IDENTITY" ]]; then
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: /{print $2; exit}')"
+fi
+IDENTITY="${IDENTITY:--}"
+codesign --force --deep -s "$IDENTITY" "$APP"
+if [[ "$IDENTITY" == "-" ]]; then
+    echo "built $APP (version $VERSION, ad-hoc signed: permissions like Input Monitoring must be granted again after each build)"
+else
+    echo "built $APP (version $VERSION, signed with $(codesign -dvv "$APP" 2>&1 | awk -F= '/^Authority=/{print $2; exit}'))"
+fi
