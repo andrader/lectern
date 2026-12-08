@@ -41,6 +41,8 @@ final class Deck {
     let notes: NotesProvider
     let overlayMap: OverlayMap
     let videoLinks: [Int: [VideoLink]]
+    /// Links that jump to another page of this PDF, per 0-based page.
+    let internalLinks: [Int: [InternalLink]]
     /// Crop box (absolute, unrotated page space) and rotation per page.
     let pageGeometries: [PageGeometry]
 
@@ -86,6 +88,7 @@ final class Deck {
             overlays: overlays
         )
         videoLinks = PdfLinkScanner.videoLinks(data: bytes, pdfURL: url)
+        internalLinks = InternalLinks.scan(document)
         pageGeometries = (0..<count).map { index in
             guard let page = document.page(at: index) else { return Self.fallbackGeometry }
             return PageGeometry(cropBox: page.bounds(for: .cropBox), rotation: page.rotation)
@@ -99,4 +102,9 @@ final class Deck {
     }
 
     func videoLinks(at index: Int) -> [VideoLink] { videoLinks[index] ?? [] }
+
+    /// The page an internal link under `point` (absolute page space) of page `index` jumps to.
+    func internalLinkTarget(at index: Int, point: CGPoint) -> Int? {
+        InternalLinks.target(at: point, in: internalLinks[index] ?? [])
+    }
 }

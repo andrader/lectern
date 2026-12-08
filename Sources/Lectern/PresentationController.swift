@@ -384,7 +384,13 @@ final class PresentationController {
     }
 
     func handleClick(pageIndex: Int, pointInPage: CGPoint) {
-        _ = videoController?.handleClick(pageIndex: pageIndex, pointInPage: pointInPage)
+        if videoController?.handleClick(pageIndex: pageIndex, pointInPage: pointInPage) == true { return }
+        // A click on an internal link (e.g. the backup index) jumps like a keyboard go-to. Only the page
+        // being shown is clickable, so a click raced by a page change cannot jump from a stale page.
+        guard pageIndex == navigator.current,
+            let target = deck.internalLinkTarget(at: pageIndex, point: pointInPage)
+        else { return }
+        didNavigate(navigator.go(to: target))
     }
 
     // MARK: - Reload
