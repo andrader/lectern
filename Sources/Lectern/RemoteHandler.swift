@@ -3,8 +3,9 @@ import IOKit.hid
 import LecternCore
 
 /// Takes over Bluetooth shutter remotes (a device whose product name matches `ShutterRemote`) and turns each
-/// press into "next slide". The device is opened exclusively (seized), so its Volume Up / Down presses never
-/// reach the system and the Mac volume does not change. Works whichever app is in front.
+/// press into "next slide" (after a 250 ms wait) or, for two quick presses, "previous slide". The device is
+/// opened exclusively (seized), so its Volume Up / Down presses never reach the system and the Mac volume does
+/// not change. Works whichever app is in front.
 ///
 /// The manager only watches for devices at first; a device is opened (which needs the Input Monitoring
 /// permission) when one that matches is attached, so no permission prompt appears for people without a remote.
@@ -12,8 +13,13 @@ import LecternCore
 /// run loop, so the C callbacks reach this object through `MainActor.assumeIsolated`.
 @MainActor
 final class RemoteHandler {
-    weak var controller: PresentationController?
+    /// A pending press belongs to the deck being shown, so it is dropped when the controller changes.
+    weak var controller: PresentationController? {
+        didSet { cancelPending() }
+    }
     private let names: [String]
+    private var decoder = ShutterPressDecoder()
+    private var expiry: DispatchWorkItem?
     private var manager: IOHIDManager?
     /// Devices taken over, by object identity (an `IOHIDDevice` is not hashable).
     private var open: [UnsafeMutableRawPointer: IOHIDDevice] = [:]
@@ -45,6 +51,7 @@ final class RemoteHandler {
     }
 
     func uninstall() {
+        cancelPending()
         guard let manager else { return }
         for device in open.values { release(device) }
         open = [:]
@@ -123,10 +130,62 @@ final class RemoteHandler {
     // MARK: - Input
 
     private func handle(page: Int, usage: Int, value: Int) {
-        guard ShutterRemote.command(usagePage: page, usage: usage, value: value) == .next else { return }
+        guard ShutterRemote.isPress(usagePage: page, usage: usage, value: value) else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A pending press whose window ended before its timer ran (main thread busy) still advances first.
+        if let late = decoder.expire(at: now) {
+            expiry?.cancel()
+            expiry = nil
+            send(late)
+        }
+        if let command = decoder.press(at: now) {
+            // A double press: the pending press is gone, so nothing else follows.
+            cancelPending()
+            send(command)
+        } else {
+            scheduleExpiry()
+        }
+    }
+
+    /// One main-run-loop work item for the pending press's deadline. It checks the clock again when it fires and
+    /// reschedules if it ran early, so `.next` is never sent before the window has really ended.
+    private func scheduleExpiry() {
+        expiry?.cancel()
+        guard let deadline = decoder.deadline else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.expire() }
+        }
+        expiry = item
+        let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func expire() {
+        expiry = nil
+        if let command = decoder.expire(at: ProcessInfo.processInfo.systemUptime) {
+            send(command)
+        } else if decoder.deadline != nil {
+            scheduleExpiry()
+        }
+    }
+
+    /// Drops the pending press (and its timer) without sending anything.
+    private func cancelPending() {
+        expiry?.cancel()
+        expiry = nil
+        decoder.reset()
+    }
+
+    private func send(_ command: KeyCommand) {
         guard let controller, NSApp.modalWindow == nil else { return }
+        let keyCode: UInt16
+        switch command {
+        case .previous: keyCode = KeyCode.leftArrow
+        case .next: keyCode = KeyCode.rightArrow
+        default: return
+        }
         controller.audience.hideCursorIfFullscreen()
-        // The same path as a hardware Right arrow: go-to buffer, 30 ms throttle, `.next`.
-        controller.handleKey(KeyInput(keyCode: KeyCode.rightArrow), hardware: true)
+        // The same path as a hardware arrow key: go-to buffer, 30 ms throttle.
+        controller.handleKey(KeyInput(keyCode: keyCode), hardware: true)
     }
 }
