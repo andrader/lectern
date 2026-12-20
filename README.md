@@ -314,6 +314,10 @@ At startup it prints `LECTERN-QA: windows audience=<n> presenter=<n>` (window nu
 
 - No Markdown rendering in notes; no drawing or pointer tools.
 - Only one presentation per app instance; opening a second PDF in a running instance replaces the first (after a confirmation while presenting).
-- Links other than local video files (web links, page jumps) are not followed.
+- Web links (`http(s)` and other non-file URLs) are not followed.
 - Real second-display behaviour, hot-plugging a projector, dragging onto the Dock icon and physical clickers (including Bluetooth shutter remotes and the Input Monitoring permission) are checked manually; automated QA runs windowed on a single screen.
 - The app is not notarised (release builds are ad-hoc signed; local builds use your Apple Development identity when there is one): build and install it locally.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
